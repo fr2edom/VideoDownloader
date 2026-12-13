@@ -1,4 +1,4 @@
-import json, os, traceback
+import json, os, traceback, time, sys
 from yt_dlp.version import __version__
 from urllib.parse import urlparse, urlunparse
 import yt_dlp
@@ -18,6 +18,26 @@ def normalize(url):
 
 def diagnostic():
     return "yt-dlp " + __version__ + "\n" + traceback.format_exc()
+
+def options():
+    return {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
+            'retries': 3, 'fragment_retries': 3, 'extractor_retries': 0}
+
+def extract(url, callback=None):
+    for attempt in range(3):
+        if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
+        if callback: callback.attempt(attempt + 1)
+        try:
+            with yt_dlp.YoutubeDL(options()) as y:
+                return y.extract_info(url, download=False)
+        except Exception as e:
+            msg = str(e).lower()
+            if attempt == 2 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure')):
+                raise
+            time.sleep(attempt + 1)
+
+def versions():
+    return 'Python ' + sys.version.split()[0] + ' · yt-dlp ' + __version__
 
 def formats(info):
     fs = [f for f in info.get('formats', []) if not f.get('has_drm') and f.get('url')]
@@ -40,20 +60,18 @@ def formats(info):
         result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
     return sorted(result,key=lambda x:(x[2],x[3]),reverse=True)
 
-def _inspect(url):
+def _inspect(url, callback=None):
     url = normalize(url)
-    with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True}) as y:
-        info = y.extract_info(url, download=False)
+    info = extract(url, callback)
     fs = formats(info)
     if not fs:
         summary = [{k:f.get(k) for k in ('format_id','ext','vcodec','acodec','height','protocol','has_drm')} for f in info.get('formats',[])]
         raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
-    return json.dumps({'title':info.get('title','Видео'),'formats':[{'id':f[0],'label':f[1]} for f in fs]},ensure_ascii=False)
+    return json.dumps({'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'formats':[{'id':f[0],'label':f[1]} for f in fs]},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback):
     url = normalize(url)
-    with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True}) as y:
-        info=y.extract_info(url,download=False)
+    info = extract(url, callback)
     if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
     video,audio=json.loads(fmt)
     def fetch(fid, stage, template):
@@ -64,7 +82,7 @@ def _download(url, fmt, directory, callback):
                 fraction=min(1,d.get('downloaded_bytes',0)/total) if total else 0
                 n=int((stage+fraction)*45) if audio else int(fraction*100)
                 callback.report(n, float(d.get('speed') or 0), int(d.get('eta') or -1))
-        with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True,'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+        with yt_dlp.YoutubeDL({**options(),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
             result=y.extract_info(url,download=True)
             return y.prepare_filename(result)
     v=fetch(video,0,'%(title).100s-%(id)s.%(ext)s')
@@ -75,9 +93,9 @@ def _download(url, fmt, directory, callback):
     callback.merge(v,a,out)
     return out
 
-def inspect(url):
+def inspect(url, callback=None):
     try:
-        return _inspect(url)
+        return _inspect(url, callback)
     except Exception as e:
         raise RuntimeError(diagnostic()) from e
 

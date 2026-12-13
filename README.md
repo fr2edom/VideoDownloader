@@ -6,3 +6,6 @@
 
 ## v0.4 experimental
 Native Android MediaMuxer for compatible separate MP4 video and AAC audio. FFmpeg not included. Cancellation is cooperative; network calls may take time. Build and device tests pending.
+
+## 0.5
+Network extraction retries (3 attempts), 30-second socket timeout, runtime versions, duration and video player chooser. OK clips support remains unverified.
