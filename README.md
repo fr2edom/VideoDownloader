@@ -13,3 +13,6 @@ Network extraction retries (3 attempts), 30-second socket timeout, runtime versi
 
 ## v0.6
 Прямые MP4 OK.ru с неизвестными кодеками допускаются к скачиванию. Перед сохранением проверяется наличие аудио- и видеодорожек через MediaExtractor. HLS с неизвестными кодеками и клипы OK.ru пока не поддерживаются.
+
+## v0.7
+Partial files persist in app-private storage. Retry the same URL and format to resume when supported. Clear partial downloads using the new button. CDN diagnostics identify the initially selected format host, not necessarily a redirect target.

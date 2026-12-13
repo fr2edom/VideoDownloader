@@ -21,7 +21,9 @@ def diagnostic():
 
 def options():
     return {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
-            'retries': 3, 'fragment_retries': 3, 'extractor_retries': 0}
+            'retries': 10, 'fragment_retries': 10, 'extractor_retries': 0,
+            'continuedl': True, 'nopart': False,
+            'retry_sleep_functions': {'http': lambda n: min(30, 2 ** min(n, 5)), 'fragment': lambda n: min(30, 2 ** min(n, 5))}}
 
 def extract(url, callback=None):
     for attempt in range(3):
@@ -32,7 +34,7 @@ def extract(url, callback=None):
                 return y.extract_info(url, download=False)
         except Exception as e:
             msg = str(e).lower()
-            if attempt == 2 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure')):
+            if attempt == 2 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution')):
                 raise
             time.sleep(attempt + 1)
 
@@ -84,21 +86,27 @@ def _download(url, fmt, directory, callback):
     if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
     video,audio=json.loads(fmt)
     def fetch(fid, stage, template):
+        selected = next(f for f in info['formats'] if f['format_id'] == fid)
+        host = urlparse(selected['url']).hostname or 'unknown'
         def hook(d):
             if callback.cancelled(): raise RuntimeError('Загрузка отменена')
             if d['status']=='downloading':
                 total=d.get('total_bytes') or d.get('total_bytes_estimate') or 0
                 fraction=min(1,d.get('downloaded_bytes',0)/total) if total else 0
                 n=int((stage+fraction)*45) if audio else int(fraction*100)
-                callback.report(n, float(d.get('speed') or 0), int(d.get('eta') or -1))
+                callback.report(n, float(d.get('speed') or 0), int(d.get('eta') if d.get('eta') is not None else -1), int(d.get('downloaded_bytes') or 0), int(total), 'Видео' if stage == 0 else 'Звук')
         with yt_dlp.YoutubeDL({**options(),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
-            result=y.extract_info(url,download=True)
-            return y.prepare_filename(result)
-    v=fetch(video,0,'%(title).100s-%(id)s.%(ext)s')
+            try:
+                result=y.extract_info(url,download=True)
+                return y.prepare_filename(result)
+            except Exception as e:
+                raise RuntimeError('CDN (из списка форматов): '+host+'; '+str(e)) from e
+    v=fetch(video,0,'video.%(ext)s')
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
     if callback.cancelled(): raise RuntimeError('Загрузка отменена')
     out=os.path.splitext(v)[0]+'-merged.mp4'
+    if os.path.exists(out): os.remove(out)
     callback.merge(v,a,out)
     return out
 
