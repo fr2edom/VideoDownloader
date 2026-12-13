@@ -16,7 +16,7 @@ jobs:
           java-version: '17'
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools"
