@@ -2,3 +2,7 @@
 Прототип Android для ARM64, Android 10+. Java, Chaquopy, yt-dlp.
 Откройте каталог в Android Studio с JDK 17, установите Android SDK 35 и Python 3.10/3.11 на компьютере сборки, выполните Gradle Sync, затем Build APK. Если потребуется, задайте путь к Python в конфигурации Chaquopy. Интернет нужен для зависимостей. Gradle wrapper не включён: используйте Gradle 8.9 или создайте wrapper этой версии.
 Ограничения: только общедоступные HTTPS-ссылки и готовые MP4 со звуком; FFmpeg, DRM, авторизация, фоновые загрузки, история и отмена не реализованы. Не закрывайте приложение во время загрузки. Нужен запас места примерно вдвое больше размера видео. Сборка и работа с реальными сервисами не проверены. Используйте только видео, на скачивание которых есть разрешение.
+
+
+## v0.4 experimental
+Native Android MediaMuxer for compatible separate MP4 video and AAC audio. FFmpeg not included. Cancellation is cooperative; network calls may take time. Build and device tests pending.

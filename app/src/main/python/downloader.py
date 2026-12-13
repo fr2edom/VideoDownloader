@@ -20,29 +20,60 @@ def diagnostic():
     return "yt-dlp " + __version__ + "\n" + traceback.format_exc()
 
 def formats(info):
-    return [f for f in info.get('formats', []) if f.get('vcodec') not in (None,'none') and f.get('acodec') not in (None,'none') and f.get('ext') == 'mp4' and not f.get('has_drm')]
+    fs = [f for f in info.get('formats', []) if not f.get('has_drm') and f.get('url')]
+    audio = [f for f in fs if f.get('vcodec') == 'none' and str(f.get('acodec','')).startswith(('mp4a','aac')) and f.get('ext') in ('m4a','mp4')]
+    audio.sort(key=lambda f:f.get('abr') or f.get('tbr') or 0, reverse=True)
+    result = []
+    for f in fs:
+        if f.get('ext') != 'mp4' or f.get('vcodec') in (None,'none'): continue
+        a = None
+        if f.get('acodec') in (None,'none'):
+            if not audio or not str(f.get('vcodec')).startswith(('avc','h264','hev','hvc')): continue
+            a = audio[0]
+        key = json.dumps([f['format_id'], a['format_id'] if a else None])
+        size = (f.get('filesize') or f.get('filesize_approx') or 0)
+        if a and size:
+            extra = a.get('filesize') or a.get('filesize_approx') or 0
+            size = size + extra if extra else 0
+        label = str(f.get('height') or '?')+'p · MP4'+(' · объединение' if a else '')
+        if size: label += ' · ~%.1f МБ' % (size/1048576)
+        result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
+    return sorted(result,key=lambda x:(x[2],x[3]),reverse=True)
 
 def _inspect(url):
     url = normalize(url)
     with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True}) as y:
         info = y.extract_info(url, download=False)
     fs = formats(info)
-    if not fs: raise ValueError('Нет доступных MP4 со звуком без объединения потоков')
-    fs.sort(key=lambda f:(f.get('height') or 0, f.get('tbr') or 0),reverse=True)
-    return json.dumps({'title':info.get('title','Видео'),'formats':[{'id':f['format_id'],'label':str(f.get('height') or '?')+'p · MP4 · '+str(round(f.get('tbr') or 0))+' кбит/с'} for f in fs]},ensure_ascii=False)
+    if not fs:
+        summary = [{k:f.get(k) for k in ('format_id','ext','vcodec','acodec','height','protocol','has_drm')} for f in info.get('formats',[])]
+        raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
+    return json.dumps({'title':info.get('title','Видео'),'formats':[{'id':f[0],'label':f[1]} for f in fs]},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback):
     url = normalize(url)
-    def hook(d):
-        if d['status']=='downloading':
-            total=d.get('total_bytes') or d.get('total_bytes_estimate') or 0
-            callback.update(int(100*d.get('downloaded_bytes',0)/total) if total else -1)
-    with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True,'format':fmt,'outtmpl':os.path.join(directory,'%(title).100s-%(id)s.%(ext)s'),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+    with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True}) as y:
         info=y.extract_info(url,download=False)
-        if fmt not in [f['format_id'] for f in formats(info)]: raise ValueError('Формат недоступен')
-        info=y.extract_info(url,download=True)
-        return y.prepare_filename(info)
-
+    if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
+    video,audio=json.loads(fmt)
+    def fetch(fid, stage, template):
+        def hook(d):
+            if callback.cancelled(): raise RuntimeError('Загрузка отменена')
+            if d['status']=='downloading':
+                total=d.get('total_bytes') or d.get('total_bytes_estimate') or 0
+                fraction=min(1,d.get('downloaded_bytes',0)/total) if total else 0
+                n=int((stage+fraction)*45) if audio else int(fraction*100)
+                callback.report(n, float(d.get('speed') or 0), int(d.get('eta') or -1))
+        with yt_dlp.YoutubeDL({'quiet':True,'noplaylist':True,'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+            result=y.extract_info(url,download=True)
+            return y.prepare_filename(result)
+    v=fetch(video,0,'%(title).100s-%(id)s.%(ext)s')
+    if not audio: return v
+    a=fetch(audio,1,'audio.%(ext)s')
+    if callback.cancelled(): raise RuntimeError('Загрузка отменена')
+    out=os.path.splitext(v)[0]+'-merged.mp4'
+    callback.merge(v,a,out)
+    return out
 
 def inspect(url):
     try:
