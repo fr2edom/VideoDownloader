@@ -9,3 +9,7 @@ Native Android MediaMuxer for compatible separate MP4 video and AAC audio. FFmpe
 
 ## 0.5
 Network extraction retries (3 attempts), 30-second socket timeout, runtime versions, duration and video player chooser. OK clips support remains unverified.
+
+
+## v0.6
+Прямые MP4 OK.ru с неизвестными кодеками допускаются к скачиванию. Перед сохранением проверяется наличие аудио- и видеодорожек через MediaExtractor. HLS с неизвестными кодеками и клипы OK.ru пока не поддерживаются.

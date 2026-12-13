@@ -44,10 +44,14 @@ def formats(info):
     audio = [f for f in fs if f.get('vcodec') == 'none' and str(f.get('acodec','')).startswith(('mp4a','aac')) and f.get('ext') in ('m4a','mp4')]
     audio.sort(key=lambda f:f.get('abr') or f.get('tbr') or 0, reverse=True)
     result = []
+    is_ok = str(info.get('extractor_key') or info.get('extractor') or '').lower() == 'odnoklassniki'
     for f in fs:
-        if f.get('ext') != 'mp4' or f.get('vcodec') in (None,'none'): continue
+        if f.get('ext') != 'mp4' or f.get('vcodec') == 'none': continue
+        unknown_ok = (is_ok and f.get('protocol') in ('http','https')
+                      and f.get('vcodec') is None and f.get('acodec') is None)
+        if f.get('vcodec') is None and not unknown_ok: continue
         a = None
-        if f.get('acodec') in (None,'none'):
+        if not unknown_ok and f.get('acodec') in (None,'none'):
             if not audio or not str(f.get('vcodec')).startswith(('avc','h264','hev','hvc')): continue
             a = audio[0]
         key = json.dumps([f['format_id'], a['format_id'] if a else None])
@@ -55,9 +59,14 @@ def formats(info):
         if a and size:
             extra = a.get('filesize') or a.get('filesize_approx') or 0
             size = size + extra if extra else 0
-        label = str(f.get('height') or '?')+'p · MP4'+(' · объединение' if a else '')
+        names = {'mobile':'Мобильное','lowest':'Минимальное','low':'Низкое','sd':'SD','hd':'HD','full':'Full HD','quad':'QHD','ultra':'Ultra HD'}
+        resolution = str(f['height'])+'p' if f.get('height') else names.get(f['format_id'],f['format_id'])
+        label = resolution+' · MP4'+(' · проверка дорожек' if unknown_ok else ' · объединение' if a else '')
         if size: label += ' · ~%.1f МБ' % (size/1048576)
         result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
+    if is_ok:
+        order = {'mobile':1,'lowest':2,'low':3,'sd':4,'hd':5,'full':6,'quad':7,'ultra':8}
+        return sorted(result,key=lambda x:(order.get(json.loads(x[0])[0],0),x[2],x[3]),reverse=True)
     return sorted(result,key=lambda x:(x[2],x[3]),reverse=True)
 
 def _inspect(url, callback=None):
