@@ -32,7 +32,7 @@ def options():
             'retry_sleep_functions': {'http': lambda n: min(30, 2 ** min(n, 5)), 'fragment': lambda n: min(30, 2 ** min(n, 5))}}
 
 def extract_one(url, callback=None):
-    for attempt in range(3):
+    for attempt in range(6):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
         try:
@@ -40,9 +40,9 @@ def extract_one(url, callback=None):
                 return y.extract_info(url, download=False)
         except Exception as e:
             msg = str(e).lower()
-            if attempt == 2 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution', 'connection aborted', 'connection refused', 'network is unreachable', 'broken pipe', 'unexpected eof')):
+            if attempt == 5 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution', 'connection aborted', 'connection refused', 'network is unreachable', 'broken pipe', 'unexpected eof')):
                 raise
-            time.sleep(attempt + 1)
+            time.sleep((2, 4, 8, 15, 30)[attempt])
 
 def clip_movie_id(page, clip_id):
     page = html.unescape(page).replace(r'\"', '"')
@@ -65,7 +65,7 @@ def resolve_ok_clip(url, callback=None):
     else:
         return url
     canonical = 'https://ok.ru/clip/' + owner + '/' + clip
-    for attempt in range(3):
+    for attempt in range(6):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
         try:
@@ -79,8 +79,8 @@ def resolve_ok_clip(url, callback=None):
             movie = clip_movie_id(raw.decode('utf-8', errors='replace'), clip)
             return 'https://ok.ru/video/' + movie
         except OSError as e:
-            if attempt == 2: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
-            time.sleep(attempt+1)
+            if attempt == 5: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
+            time.sleep((2, 4, 8, 15, 30)[attempt])
 
 def extract(url, callback=None):
     original = url

@@ -51,3 +51,6 @@ Sequential persistent queue; manual resume after process death or failure.
 
 ## 0.14
 Full-screen live queue manager, reorder/remove waiting jobs, pause and manual resume/retry. Queue remains in SharedPreferences.
+
+## 0.14.1
+Adaptive launcher icon, Android 13 monochrome layer, download notification icon; up to five retries after initial extraction failure. Device/build testing pending.
