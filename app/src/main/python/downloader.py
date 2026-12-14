@@ -1,4 +1,4 @@
-import json, os, traceback, time, sys
+import json, os, traceback, time, sys, re, copy
 from yt_dlp.version import __version__
 from urllib.parse import urlparse, urlunparse
 import yt_dlp
@@ -14,6 +14,10 @@ def normalize(url):
     p = urlparse(url)
     if p.hostname == "vk.ru":
         return urlunparse(p._replace(netloc="vk.com"))
+    if p.hostname in ('ok.ru', 'm.ok.ru', 'www.ok.ru'):
+        match = re.fullmatch(r'/video(?:embed)?/(\d+)/?', p.path)
+        if match:
+            return 'https://ok.ru/video/' + match.group(1)
     return url
 
 def diagnostic():
@@ -25,7 +29,7 @@ def options():
             'continuedl': True, 'nopart': False,
             'retry_sleep_functions': {'http': lambda n: min(30, 2 ** min(n, 5)), 'fragment': lambda n: min(30, 2 ** min(n, 5))}}
 
-def extract(url, callback=None):
+def extract_one(url, callback=None):
     for attempt in range(3):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
@@ -34,9 +38,19 @@ def extract(url, callback=None):
                 return y.extract_info(url, download=False)
         except Exception as e:
             msg = str(e).lower()
-            if attempt == 2 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution')):
+            if attempt == 2 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution', 'connection aborted', 'connection refused', 'network is unreachable', 'broken pipe', 'unexpected eof')):
                 raise
             time.sleep(attempt + 1)
+
+def extract(url, callback=None):
+    try:
+        return extract_one(url, callback)
+    except Exception as e:
+        match = re.fullmatch(r'https://ok\.ru/video/(\d+)', url)
+        msg = str(e).lower()
+        if not match or (callback and callback.cancelled()) or not any(x in msg for x in ('unable to extract player', 'unsupported url', 'incomplete read', 'incompleteread', 'timeout', 'timed out')):
+            raise
+        return extract_one('https://ok.ru/videoembed/' + match.group(1), callback)
 
 def versions():
     return 'Python ' + sys.version.split()[0] + ' · yt-dlp ' + __version__
@@ -62,7 +76,7 @@ def formats(info):
             extra = a.get('filesize') or a.get('filesize_approx') or 0
             size = size + extra if extra else 0
         names = {'mobile':'Мобильное','lowest':'Минимальное','low':'Низкое','sd':'SD','hd':'HD','full':'Full HD','quad':'QHD','ultra':'Ultra HD'}
-        resolution = str(f['height'])+'p' if f.get('height') else names.get(f['format_id'],f['format_id'])
+        resolution = (str(f['width'])+' × '+str(f['height'])) if f.get('width') and f.get('height') else str(f['height'])+'p' if f.get('height') else names.get(f['format_id'],f['format_id'])
         label = resolution+' · MP4'+(' · проверка дорожек' if unknown_ok else ' · объединение' if a else '')
         if size: label += ' · ~%.1f МБ' % (size/1048576)
         result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
@@ -97,7 +111,7 @@ def _download(url, fmt, directory, callback):
                 callback.report(n, float(d.get('speed') or 0), int(d.get('eta') if d.get('eta') is not None else -1), int(d.get('downloaded_bytes') or 0), int(total), 'Видео' if stage == 0 else 'Звук')
         with yt_dlp.YoutubeDL({**options(),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
             try:
-                result=y.extract_info(url,download=True)
+                result=y.process_ie_result(copy.deepcopy(info), download=True)
                 return y.prepare_filename(result)
             except Exception as e:
                 raise RuntimeError('CDN (из списка форматов): '+host+'; '+str(e)) from e

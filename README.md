@@ -16,3 +16,10 @@ Network extraction retries (3 attempts), 30-second socket timeout, runtime versi
 
 ## v0.7
 Partial files persist in app-private storage. Retry the same URL and format to resume when supported. Clear partial downloads using the new button. CDN diagnostics identify the initially selected format host, not necessarily a redirect target.
+
+## 0.8
+- OK.ru: canonical video URL and videoembed fallback.
+- Reset formats when URL changes.
+- Reuse extracted metadata within a download.
+- Display dimensions when available; extended network retry detection.
+- Resume key uses normalized URL (old embed partials may need original 0.7).
