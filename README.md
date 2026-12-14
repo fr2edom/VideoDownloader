@@ -60,3 +60,6 @@ Main download list, completed history, search and queue controls. History starts
 
 ## 0.16
 Four equal icon navigation cells, active section tint, green active download fill. Device testing pending.
+
+## 0.17
+Separate settings, unified controls, simplified quality selection.
