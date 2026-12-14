@@ -1,0 +1,16 @@
+package ru.home.video;
+import android.content.*;
+import org.json.*;
+import java.util.*;
+final class QueueStore {
+ static class Job {final String url,format,label,title; Job(String u,String f,String l,String t){url=u;format=f;label=l;title=t;} JSONObject json() throws JSONException{return new JSONObject().put("url",url).put("format",format).put("label",label).put("title",title);}}
+ static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("queue",0);}
+ static synchronized ArrayList<Job> jobs(Context c){ArrayList<Job> out=new ArrayList<>();try{JSONArray a=new JSONArray(prefs(c).getString("jobs","[]"));for(int i=0;i<a.length();i++){JSONObject j=a.getJSONObject(i);out.add(new Job(j.getString("url"),j.getString("format"),j.getString("label"),j.getString("title")));}}catch(JSONException e){throw new IllegalStateException(e);}return out;}
+ static void save(Context c,ArrayList<Job> a){try{JSONArray j=new JSONArray();for(Job x:a)j.put(x.json());if(!prefs(c).edit().putString("jobs",j.toString()).commit())throw new IllegalStateException("Не удалось сохранить очередь");}catch(JSONException e){throw new IllegalStateException(e);}}
+ static synchronized void add(Context c,Job j){ArrayList<Job>a=jobs(c);for(Job x:a)if(x.url.equals(j.url)&&x.format.equals(j.format))return;a.add(j);save(c,a);}
+ static synchronized void remove(Context c,int i){ArrayList<Job>a=jobs(c);if(i>=0&&i<a.size()&&!(i==0&&DownloadService.active)){a.remove(i);save(c,a);}}
+ static synchronized void complete(Context c){ArrayList<Job>a=jobs(c);if(!a.isEmpty()){a.remove(0);save(c,a);}}
+ static void pause(Context c){prefs(c).edit().putBoolean("paused",true).commit();}
+ static void resume(Context c){prefs(c).edit().putBoolean("paused",false).commit();}
+ static synchronized Job next(Context c){ArrayList<Job>a=jobs(c);return a.isEmpty()||prefs(c).getBoolean("paused",false)?null:a.get(0);}
+}

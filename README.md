@@ -41,3 +41,6 @@ Download worker owned by foreground service; Activity restores live state. After
 
 ## 0.12
 Android ACTION_SEND (text/plain): extract supported HTTPS link and search formats automatically. Active downloads are not replaced; share again after completion.
+
+## 0.13
+Sequential persistent queue; manual resume after process death or failure.
