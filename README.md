@@ -48,3 +48,6 @@ Sequential persistent queue; manual resume after process death or failure.
 
 ## v0.13.1
 Единая задача Android: singleTask, documentLaunchMode=never. Повторные ссылки обрабатываются существующим onNewIntent. Очередь и служба не изменены. Требуется проверка на устройстве.
+
+## 0.14
+Full-screen live queue manager, reorder/remove waiting jobs, pause and manual resume/retry. Queue remains in SharedPreferences.

@@ -9,6 +9,9 @@ final class QueueStore {
  static void save(Context c,ArrayList<Job> a){try{JSONArray j=new JSONArray();for(Job x:a)j.put(x.json());if(!prefs(c).edit().putString("jobs",j.toString()).commit())throw new IllegalStateException("Не удалось сохранить очередь");}catch(JSONException e){throw new IllegalStateException(e);}}
  static synchronized void add(Context c,Job j){ArrayList<Job>a=jobs(c);for(Job x:a)if(x.url.equals(j.url)&&x.format.equals(j.format))return;a.add(j);save(c,a);}
  static synchronized void remove(Context c,int i){ArrayList<Job>a=jobs(c);if(i>=0&&i<a.size()&&!(i==0&&DownloadService.active)){a.remove(i);save(c,a);}}
+ static boolean paused(Context c){return prefs(c).getBoolean("paused",false);}
+ static synchronized int index(Context c,Job selected){ArrayList<Job>a=jobs(c);for(int i=0;i<a.size();i++)if(a.get(i).url.equals(selected.url)&&a.get(i).format.equals(selected.format))return i;return -1;}
+ static synchronized void move(Context c,Job selected,int delta){ArrayList<Job>a=jobs(c);int i=index(c,selected),j=i+delta;int first=DownloadService.active?1:0;if(i>=first&&j>=first&&j<a.size()){Collections.swap(a,i,j);save(c,a);}}
  static synchronized void complete(Context c){ArrayList<Job>a=jobs(c);if(!a.isEmpty()){a.remove(0);save(c,a);}}
  static void pause(Context c){prefs(c).edit().putBoolean("paused",true).commit();}
  static void resume(Context c){prefs(c).edit().putBoolean("paused",false).commit();}
