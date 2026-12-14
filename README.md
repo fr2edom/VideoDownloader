@@ -44,3 +44,7 @@ Android ACTION_SEND (text/plain): extract supported HTTPS link and search format
 
 ## 0.13
 Sequential persistent queue; manual resume after process death or failure.
+
+
+## v0.13.1
+Единая задача Android: singleTask, documentLaunchMode=never. Повторные ссылки обрабатываются существующим onNewIntent. Очередь и служба не изменены. Требуется проверка на устройстве.
