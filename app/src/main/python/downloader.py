@@ -1,4 +1,6 @@
-import json, os, traceback, time, sys, re, copy
+import json, os, traceback, time, sys, re, copy, html
+from urllib.request import Request, urlopen
+from urllib.parse import parse_qs
 from yt_dlp.version import __version__
 from urllib.parse import urlparse, urlunparse
 import yt_dlp
@@ -42,7 +44,47 @@ def extract_one(url, callback=None):
                 raise
             time.sleep(attempt + 1)
 
+def clip_movie_id(page, clip_id):
+    page = html.unescape(page).replace(r'\"', '"')
+    pattern = r'"id"\s*:\s*"?' + re.escape(clip_id) + r'"?\s*,\s*"movieId"\s*:\s*"?(\d+)"?'
+    ids = set(re.findall(pattern, page))
+    if len(ids) != 1:
+        raise ValueError('OK Клип: не найден однозначный movieId для клипа ' + clip_id)
+    return ids.pop()
+
+def resolve_ok_clip(url, callback=None):
+    p = urlparse(url)
+    if p.hostname not in ('ok.ru', 'm.ok.ru', 'www.ok.ru'):
+        return url
+    match = re.fullmatch(r'/clip/(-?\d+)/(\d+)/?', p.path)
+    q = parse_qs(p.query)
+    if match:
+        owner, clip = match.groups()
+    elif p.path.rstrip('/') in ('/clip', '/clips', '') and re.fullmatch(r'-?\d+', q.get('owner_id', [''])[0]) and re.fullmatch(r'\d+', q.get('clip_id', [''])[0]):
+        owner, clip = q['owner_id'][0], q['clip_id'][0]
+    else:
+        return url
+    canonical = 'https://ok.ru/clip/' + owner + '/' + clip
+    for attempt in range(3):
+        if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
+        if callback: callback.attempt(attempt + 1)
+        try:
+            req = Request(canonical, headers={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Accept-Language':'ru-RU,ru;q=0.9'})
+            with urlopen(req, timeout=30) as response:
+                final = urlparse(response.geturl())
+                if final.scheme != 'https' or final.hostname not in ('ok.ru','m.ok.ru','www.ok.ru'):
+                    raise ValueError('OK Клип: неожиданный адрес перенаправления')
+                raw = response.read(12*1024*1024+1)
+                if len(raw)>12*1024*1024: raise ValueError('OK Клип: слишком большая страница')
+            movie = clip_movie_id(raw.decode('utf-8', errors='replace'), clip)
+            return 'https://ok.ru/video/' + movie
+        except OSError as e:
+            if attempt == 2: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
+            time.sleep(attempt+1)
+
 def extract(url, callback=None):
+    original = url
+    url = resolve_ok_clip(url, callback)
     try:
         return extract_one(url, callback)
     except Exception as e:
@@ -50,7 +92,12 @@ def extract(url, callback=None):
         msg = str(e).lower()
         if not match or (callback and callback.cancelled()) or not any(x in msg for x in ('unable to extract player', 'unsupported url', 'incomplete read', 'incompleteread', 'timeout', 'timed out')):
             raise
-        return extract_one('https://ok.ru/videoembed/' + match.group(1), callback)
+        try:
+            return extract_one('https://ok.ru/videoembed/' + match.group(1), callback)
+        except Exception as fallback:
+            if original != url:
+                raise RuntimeError('OK Клип: '+original+' -> '+url+'; '+str(fallback)) from fallback
+            raise
 
 def versions():
     return 'Python ' + sys.version.split()[0] + ' · yt-dlp ' + __version__

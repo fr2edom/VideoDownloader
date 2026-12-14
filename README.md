@@ -23,3 +23,8 @@ Partial files persist in app-private storage. Retry the same URL and format to r
 - Reuse extracted metadata within a download.
 - Display dimensions when available; extended network retry detection.
 - Resume key uses normalized URL (old embed partials may need original 0.7).
+
+## 0.9
+- OK Clips: resolve canonical clip URL or owner_id/clip_id query to matching movieId from public HTML. Ambiguous IDs rejected.
+- Remove repeated MP4 filename suffix.
+- Background service not changed. Other short-link formats not verified.
