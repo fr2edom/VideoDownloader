@@ -38,3 +38,6 @@ Experimental foreground dataSync service, notification and bounded partial wake 
 
 ## 0.11
 Download worker owned by foreground service; Activity restores live state. After completion or cancellation, search again to select quality and resume. Process death requires manual restart.
+
+## 0.12
+Android ACTION_SEND (text/plain): extract supported HTTPS link and search formats automatically. Active downloads are not replaced; share again after completion.

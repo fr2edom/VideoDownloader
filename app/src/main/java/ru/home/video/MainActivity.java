@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b); if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
  LinearLayout l=new LinearLayout(this);l.setOrientation(1);int p=(int)(20*getResources().getDisplayMetrics().density);l.setPadding(p,p,p,p);
  ScrollView scroll=new ScrollView(this);scroll.addView(l);setContentView(scroll); scroll.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});scroll.requestApplyInsets();
- TextView title=new TextView(this);title.setText("Video Downloader 0.11");title.setTextSize(26);l.addView(title);
+ TextView title=new TextView(this);title.setText("Video Downloader 0.12");title.setTextSize(26);l.addView(title);
  TextView sites=new TextView(this);sites.setText("VK Видео • RUTUBE • OK.RU");l.addView(sites);
  url=new EditText(this);url.setHint("HTTPS-ссылка на видео");url.setInputType(17);l.addView(url); paste=new Button(this);paste.setText("Вставить ссылку");l.addView(paste);paste.setOnClickListener(v->{if(busy)return;android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(c.hasPrimaryClip())url.setText(c.getPrimaryClip().getItemAt(0).coerceToText(this));});
  inspect=new Button(this);inspect.setText("Найти видео");l.addView(inspect);
@@ -37,7 +37,24 @@ public class MainActivity extends Activity {
  public void onTextChanged(CharSequence s,int start,int before,int count){if(!busy){ids.clear();inspected="";quality.setAdapter(null);download.setEnabled(false);progress.setProgress(0);details.setText("");status.setText("");lastError="";}}
  public void afterTextChanged(android.text.Editable e){}
  });
- inspect.setOnClickListener(v->lookup());download.setOnClickListener(v->save()); sync(); }
+ inspect.setOnClickListener(v->lookup());download.setOnClickListener(v->save()); sync(); receiveShare(getIntent()); }
+ @Override protected void onNewIntent(android.content.Intent intent){super.onNewIntent(intent);setIntent(intent);sync();receiveShare(intent);}
+ void receiveShare(android.content.Intent intent){
+  if(intent==null||!android.content.Intent.ACTION_SEND.equals(intent.getAction()))return;
+  CharSequence text=intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT);
+  intent.setAction(null);intent.removeExtra(android.content.Intent.EXTRA_TEXT);
+  if(busy||DownloadService.active){Toast.makeText(this,"Дождитесь окончания текущей операции и поделитесь ссылкой снова",Toast.LENGTH_LONG).show();return;}
+  if(text!=null){java.util.regex.Matcher m=android.util.Patterns.WEB_URL.matcher(text);while(m.find()){
+   String candidate=m.group().replaceAll("[.,;!?)]+$", "");
+   Uri parsed=Uri.parse(candidate);String host=parsed.getHost();
+   if(!"https".equalsIgnoreCase(parsed.getScheme())||host==null)continue;
+   host=host.toLowerCase(java.util.Locale.ROOT);
+   for(String domain:new String[]{"vk.ru","vk.com","vkvideo.ru","ok.ru","rutube.ru"}){
+    if(host.equals(domain)||host.endsWith("."+domain)){url.setText(candidate);lookup();return;}
+   }
+  }}
+  Toast.makeText(this,"Поддерживаемая HTTPS-ссылка не найдена",Toast.LENGTH_LONG).show();
+ }
  void setBusy(boolean b){busy=b;paste.setEnabled(!b);if(!b)cancel.setEnabled(false);inspect.setEnabled(!b);url.setEnabled(!b);quality.setEnabled(!b);download.setEnabled(!b&&!ids.isEmpty());progress.setIndeterminate(b);}
  void lookup(){if(DownloadService.active)return;String u=url.getText().toString().trim();ids.clear();inspected="";quality.setAdapter(null);progress.setProgress(0);details.setText("");lastError="";setBusy(true);status.setText("Получение форматов…");new Thread(()->{try{
  JSONObject obj=new JSONObject(Python.getInstance().getModule("downloader").callAttr("inspect",u,new Callback()).toString());JSONArray a=obj.getJSONArray("formats");ArrayList<String> labels=new ArrayList<>(), keys=new ArrayList<>();for(int i=0;i<a.length();i++){JSONObject f=a.getJSONObject(i);keys.add(f.getString("id"));labels.add(f.getString("label"));}
