@@ -54,3 +54,6 @@ Full-screen live queue manager, reorder/remove waiting jobs, pause and manual re
 
 ## 0.14.1
 Adaptive launcher icon, Android 13 monochrome layer, download notification icon; up to five retries after initial extraction failure. Device/build testing pending.
+
+## 0.15
+Main download list, completed history, search and queue controls. History starts with new downloads.
