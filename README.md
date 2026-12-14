@@ -32,3 +32,6 @@ Partial files persist in app-private storage. Retry the same URL and format to r
 
 ## 0.9.1
 VK: прямые HTTPS/HTTP MP4 urlNNN с неизвестными кодеками допускаются к скачиванию; существующая проверка обеих дорожек перед публикацией сохранена. Фоновая загрузка не изменена. Проверена логика фильтрации на синтетических данных; APK и реальные устройства требуют тестирования.
+
+## 0.10
+Experimental foreground dataSync service, notification and bounded partial wake lock. Download worker remains in Activity; process death requires manual resume.
