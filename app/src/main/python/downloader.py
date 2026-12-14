@@ -108,13 +108,14 @@ def formats(info):
     audio.sort(key=lambda f:f.get('abr') or f.get('tbr') or 0, reverse=True)
     result = []
     is_ok = str(info.get('extractor_key') or info.get('extractor') or '').lower() == 'odnoklassniki'
+    is_vk = str(info.get('extractor_key') or info.get('extractor') or '').lower() == 'vk'
     for f in fs:
         if f.get('ext') != 'mp4' or f.get('vcodec') == 'none': continue
-        unknown_ok = (is_ok and f.get('protocol') in ('http','https')
+        unknown_direct = ((is_ok or (is_vk and re.fullmatch(r'url\d+', str(f.get('format_id', ''))))) and f.get('protocol') in ('http','https')
                       and f.get('vcodec') is None and f.get('acodec') is None)
-        if f.get('vcodec') is None and not unknown_ok: continue
+        if f.get('vcodec') is None and not unknown_direct: continue
         a = None
-        if not unknown_ok and f.get('acodec') in (None,'none'):
+        if not unknown_direct and f.get('acodec') in (None,'none'):
             if not audio or not str(f.get('vcodec')).startswith(('avc','h264','hev','hvc')): continue
             a = audio[0]
         key = json.dumps([f['format_id'], a['format_id'] if a else None])
@@ -124,7 +125,7 @@ def formats(info):
             size = size + extra if extra else 0
         names = {'mobile':'Мобильное','lowest':'Минимальное','low':'Низкое','sd':'SD','hd':'HD','full':'Full HD','quad':'QHD','ultra':'Ultra HD'}
         resolution = (str(f['width'])+' × '+str(f['height'])) if f.get('width') and f.get('height') else str(f['height'])+'p' if f.get('height') else names.get(f['format_id'],f['format_id'])
-        label = resolution+' · MP4'+(' · проверка дорожек' if unknown_ok else ' · объединение' if a else '')
+        label = resolution+' · MP4'+(' · проверка дорожек' if unknown_direct else ' · объединение' if a else '')
         if size: label += ' · ~%.1f МБ' % (size/1048576)
         result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
     if is_ok:

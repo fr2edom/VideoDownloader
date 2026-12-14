@@ -28,3 +28,7 @@ Partial files persist in app-private storage. Retry the same URL and format to r
 - OK Clips: resolve canonical clip URL or owner_id/clip_id query to matching movieId from public HTML. Ambiguous IDs rejected.
 - Remove repeated MP4 filename suffix.
 - Background service not changed. Other short-link formats not verified.
+
+
+## 0.9.1
+VK: прямые HTTPS/HTTP MP4 urlNNN с неизвестными кодеками допускаются к скачиванию; существующая проверка обеих дорожек перед публикацией сохранена. Фоновая загрузка не изменена. Проверена логика фильтрации на синтетических данных; APK и реальные устройства требуют тестирования.
