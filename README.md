@@ -57,3 +57,6 @@ Adaptive launcher icon, Android 13 monochrome layer, download notification icon;
 
 ## 0.15
 Main download list, completed history, search and queue controls. History starts with new downloads.
+
+## 0.16
+Four equal icon navigation cells, active section tint, green active download fill. Device testing pending.
