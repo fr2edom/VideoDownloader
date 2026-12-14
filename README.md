@@ -35,3 +35,6 @@ VK: прямые HTTPS/HTTP MP4 urlNNN с неизвестными кодека�
 
 ## 0.10
 Experimental foreground dataSync service, notification and bounded partial wake lock. Download worker remains in Activity; process death requires manual resume.
+
+## 0.11
+Download worker owned by foreground service; Activity restores live state. After completion or cancellation, search again to select quality and resume. Process death requires manual restart.

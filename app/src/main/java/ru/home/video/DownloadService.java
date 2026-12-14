@@ -2,19 +2,58 @@ package ru.home.video;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.net.Uri;
+import android.provider.MediaStore;
+import com.chaquo.python.Python;
+import java.io.*;
+import java.nio.file.Files;
 public class DownloadService extends Service {
  static volatile boolean active=false,cancelled=false;
  static volatile DownloadService instance;
  private PowerManager.WakeLock lock;
  private long last;
+ static volatile String link="", format="", label="", title="", message="", detail="", errorLog="";
+ static volatile int percent=0; static volatile boolean unknown=true,publishing=false;
+ static volatile Uri resultUri; static volatile long generation=0;
+ static void update(int n,double speed,int eta,long bytes,long total,String stage){percent=Math.min(99,Math.max(0,n));unknown=total<=0;message="Загрузка: "+stage;detail=(total>0?percent+"% · ":"")+String.format(java.util.Locale.US,"%.1f / %s МБ · %.2f МБ/с",bytes/1048576.0,total>0?String.format(java.util.Locale.US,"%.1f",total/1048576.0):"?",speed/1048576)+(eta>=0?" · этап: "+eta+" с":"");report(n,speed,eta,total,stage);}
+
  private static final String CHANNEL="downloads";
  @Override public void onCreate(){super.onCreate();instance=this;getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Загрузки",NotificationManager.IMPORTANCE_LOW));}
  private Notification.Builder builder(String message){return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Video Downloader").setContentText(message).setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).setOnlyAlertOnce(true);}
  private Notification ongoing(String message,int n,boolean unknown){return builder(message).setOngoing(true).setProgress(100,n,unknown).addAction(new Notification.Action.Builder(null,"Отменить",PendingIntent.getService(this,1,new Intent(this,DownloadService.class).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build()).build();}
- @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"cancel".equals(intent.getAction())){cancelled=true;return START_NOT_STICKY;}startForeground(101,ongoing("Подготовка загрузки",0,true));if(!active){stopSelf();return START_NOT_STICKY;}PowerManager pm=getSystemService(PowerManager.class);if(lock==null){lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VideoDownloader:download");lock.acquire(6*60*60*1000L);}return START_NOT_STICKY;}
+ @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"cancel".equals(intent.getAction())){if(active&&!publishing)cancelled=true;return START_NOT_STICKY;}startForeground(101,ongoing("Подготовка загрузки",0,true));if(!active){stopSelf();return START_NOT_STICKY;}PowerManager pm=getSystemService(PowerManager.class);if(lock==null){lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VideoDownloader:download");lock.acquire(6*60*60*1000L);}if(intent!=null && "start".equals(intent.getAction()) && !started){started=true; work(link,format,title);}return START_NOT_STICKY;}
  public static void report(int n,double speed,int eta,long total,String stage){DownloadService s=instance;if(s==null)return;long now=SystemClock.elapsedRealtime();if(now-s.last<1000)return;s.last=now;String msg=stage+" · "+n+"% · "+String.format(java.util.Locale.US,"%.2f МБ/с",speed/1048576)+(eta>=0?" · "+eta+" с":"");s.getSystemService(NotificationManager.class).notify(101,s.ongoing(msg,Math.min(99,Math.max(0,n)),total<=0));}
  public static void finish(String msg){DownloadService s=instance;if(s!=null)s.getSystemService(NotificationManager.class).notify(102,s.builder(msg).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
  @Override public void onTimeout(int startId,int fgsType){cancelled=true;stopSelf();}
  @Override public void onDestroy(){instance=null;if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ private boolean started=false;
+ public class Callback {
+  public boolean cancelled(){return cancelled;}
+  public void attempt(int n){}
+  public void report(int n,double speed,int eta,long bytes,long total,String stage){update(n,speed,eta,bytes,total,stage);}
+
+  public void merge(String v,String a,String out) throws IOException {
+   update(99,0,-1,0,0,"Объединение");
+   android.media.MediaExtractor ve=new android.media.MediaExtractor(), ae=new android.media.MediaExtractor(); android.media.MediaMuxer mux=null;
+   try {ve.setDataSource(v);ae.setDataSource(a);int vi=track(ve,"video/"), ai=track(ae,"audio/");ve.selectTrack(vi);ae.selectTrack(ai);
+    mux=new android.media.MediaMuxer(out,android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+    int vt=mux.addTrack(ve.getTrackFormat(vi)),at=mux.addTrack(ae.getTrackFormat(ai));mux.start();copyTrack(ve,mux,vt);copyTrack(ae,mux,at);mux.stop();
+   } finally {try {if(mux!=null)mux.release();} finally {ve.release();ae.release();}}
+  }
+  private int track(android.media.MediaExtractor e,String prefix) throws IOException {for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null&&mime.startsWith(prefix))return i;}throw new IOException("Поток не найден: "+prefix);}
+  private void copyTrack(android.media.MediaExtractor e,android.media.MediaMuxer m,int track) throws IOException {java.nio.ByteBuffer buf=java.nio.ByteBuffer.allocateDirect(1024*1024);android.media.MediaCodec.BufferInfo bi=new android.media.MediaCodec.BufferInfo();while(e.getSampleTime()>=0){if(cancelled)throw new IOException("Загрузка отменена");long size=e.getSampleSize();if(size>32L*1024*1024)throw new IOException("Слишком большой медиасэмпл");if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);buf.clear();int n=e.readSampleData(buf,0);if(n<0)break;bi.set(0,n,e.getSampleTime(),(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);m.writeSampleData(track,buf,bi);e.advance();}}
+ }
+ void verifyTracks(File f) throws IOException {
+  android.media.MediaExtractor e=new android.media.MediaExtractor();
+  try {e.setDataSource(f.getAbsolutePath()); boolean video=false,audio=false;
+   for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null){video|=mime.startsWith("video/");audio|=mime.startsWith("audio/");}}
+   if(!video||!audio)throw new IOException("В скачанном файле отсутствует видео или звук");
+  } finally {e.release();}
+ }
+ void work(String u,String fmt,String videoTitle){String displayName=videoTitle.replaceAll("[\\p{Cntrl}/]", "_").replace((char)92, '_');displayName=displayName.replaceFirst("(?i)(\\.mp4)+$", "");if(displayName.isEmpty())displayName="Видео";if(displayName.length()>100)displayName=displayName.substring(0,100);final String outputName=displayName+".mp4";new Thread(()->{File dir=null;Uri dest=null;boolean published=false;try{
+ String key=java.util.UUID.nameUUIDFromBytes((Python.getInstance().getModule("downloader").callAttr("normalize",u).toString()+"\n"+fmt).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();dir=new File(new File(getFilesDir(),"partial"),key);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");File f=new File(Python.getInstance().getModule("downloader").callAttr("download",u,fmt,dir.getAbsolutePath(),new Callback()).toString());
+ if(cancelled)throw new IOException("Загрузка отменена");verifyTracks(f);if(cancelled)throw new IOException("Загрузка отменена");publishing=true;ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,"video/mp4");cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VideoDownloader");cv.put(MediaStore.Downloads.IS_PENDING,1);dest=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);if(dest==null)throw new IOException("Не удалось создать файл");try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);published=true;resultUri=dest; message="Сохранено: "+outputName; percent=100; detail="100%"; finish(message);
+ }catch(Exception e){if(dest!=null)getContentResolver().delete(dest,null,null);errorLog=android.util.Log.getStackTraceString(e);message=cancelled?"Загрузка отменена":"Ошибка загрузки. Полный журнал можно скопировать.";finish(message);}finally{if(dir!=null&&published){File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();dir.delete();}new Handler(Looper.getMainLooper()).post(()->{active=false;stopSelf();});}}).start();}
+
  @Override public IBinder onBind(Intent intent){return null;}
 }
