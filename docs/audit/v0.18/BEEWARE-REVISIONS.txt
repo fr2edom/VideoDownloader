@@ -1,0 +1,5 @@
+dcea166d40d573e963a35435e48b047afe243c2d	refs/tags/bzip2-1.0.8-3
+65d87e392d69198f3dd1ed2feb3b5fcea1b029a6	refs/tags/libffi-3.4.4-3
+5521f2c16ee87dd7f9d081421351f675fac2ee45	refs/tags/openssl-3.5.9-0
+5521f2c16ee87dd7f9d081421351f675fac2ee45	refs/tags/sqlite-3.53.4-0
+65d87e392d69198f3dd1ed2feb3b5fcea1b029a6	refs/tags/xz-5.4.6-1
