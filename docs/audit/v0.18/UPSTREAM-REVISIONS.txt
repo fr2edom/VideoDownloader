@@ -9,3 +9,14 @@ https://github.com/yt-dlp/yt-dlp
 certifi 2026.10.23
 https://github.com/certifi/python-certifi
 a79ed76041c98c3eca6c5bfa3d09d9382e059b83
+
+pyelftools 0.26
+https://github.com/eliben/pyelftools
+15bdb4ee3f0443e46d9cc03b6f1268fefc0433cf
+
+setuptools 68.2.2
+https://github.com/pypa/setuptools
+6ee7cfaafb4b35e5e6ccb2e7282535990474d89e
+
+Construct (bundled with pyelftools 0.26)
+https://github.com/eliben/pyelftools/tree/v0.26/elftools/construct
