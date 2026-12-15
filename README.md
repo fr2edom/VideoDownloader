@@ -63,3 +63,6 @@ Four equal icon navigation cells, active section tint, green active download fil
 
 ## 0.17
 Separate settings, unified controls, simplified quality selection.
+
+## 0.18
+Chaquopy 17.2.0, bundled license notices, user-reviewed GitHub issue drafts, sharing completed files and remaining-time label. License inventory remains preliminary; device tests pending.
