@@ -21,13 +21,34 @@ public class DownloadService extends Service {
  @Override public void onCreate(){super.onCreate();instance=this;getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Загрузки",NotificationManager.IMPORTANCE_LOW));}
  private Notification.Builder builder(String message){return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("Video Downloader").setContentText(message).setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).setOnlyAlertOnce(true);}
  private Notification ongoing(String message,int n,boolean unknown){return builder(message).setOngoing(true).setProgress(100,n,unknown).addAction(new Notification.Action.Builder(null,"Отменить",PendingIntent.getService(this,1,new Intent(this,DownloadService.class).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build()).build();}
- @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"cancel".equals(intent.getAction())){if(active&&!publishing){QueueStore.pause(this);cancelled=true;}return START_NOT_STICKY;}startForeground(101,ongoing("Подготовка загрузки",0,true));if(!active){stopSelf();return START_NOT_STICKY;}PowerManager pm=getSystemService(PowerManager.class);if(lock==null){lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VideoDownloader:download");lock.acquire(6*60*60*1000L);}if(intent!=null && "start".equals(intent.getAction()) && !started){started=true; work(link,format,title);}return START_NOT_STICKY;}
+ @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"cancel".equals(intent.getAction())){if(searches>0||active&&!publishing){QueueStore.pause(this);individual=false;if(active&&!publishing)cancelled=true;}return START_NOT_STICKY;}startForeground(101,ongoing("Подготовка загрузки",0,true));if(!active){stopSelf();return START_NOT_STICKY;}PowerManager pm=getSystemService(PowerManager.class);if(lock==null){lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VideoDownloader:download");lock.acquire(6*60*60*1000L);}if(intent!=null && "start".equals(intent.getAction()) && !started){started=true; work(link,format,title);}return START_NOT_STICKY;}
  public static void report(int n,double speed,int eta,long total,String stage){DownloadService s=instance;if(s==null)return;long now=SystemClock.elapsedRealtime();if(now-s.last<1000)return;s.last=now;String msg=stage+" · "+n+"% · "+String.format(java.util.Locale.US,"%.2f МБ/с",speed/1048576)+(eta>=0?" · "+eta+" с":"");s.getSystemService(NotificationManager.class).notify(101,s.ongoing(msg,Math.min(99,Math.max(0,n)),total<=0));}
  public static void finish(String msg){DownloadService s=instance;if(s!=null)s.getSystemService(NotificationManager.class).notify(102,s.builder(msg).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
  @Override public void onTimeout(int startId,int fgsType){cancelled=true;stopSelf();}
  @Override public void onDestroy(){instance=null;if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
  private boolean started=false;
- static void prepare(QueueStore.Job j){individual=false;folder=j.folder;link=j.url;format=j.format;label=j.label;title=j.title;message="Подготовка загрузки";detail="";errorLog="";resultUri=null;percent=0;unknown=true;publishing=false;cancelled=false;generation++;active=true;}
+ // Search gate: all transitions run on the main looper; worker reads volatile state.
+ static volatile int searches=0;
+ static boolean searchPause=false, resumeAfterSearch=false;
+ static void beginSearch(){
+  searches++;
+  if(active){resumeAfterSearch=true;if(!cancelled&&!publishing){searchPause=true;cancelled=true;}}
+ }
+ static void endSearch(Context context){
+  if(searches>0)searches--;
+  if(searches!=0)return;
+  boolean resume=resumeAfterSearch;resumeAfterSearch=false;
+  if(active)return;
+  DownloadService s=instance;
+  QueueStore.Job next=resume?QueueStore.next(context):null;
+  if(next==null){if(s!=null)s.stopSelf();return;}
+  prepare(next);
+  if(s!=null){s.started=true;s.work(link,format,title);}
+  else try{context.startForegroundService(new Intent(context,DownloadService.class).setAction("start"));}
+  catch(Exception e){active=false;QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);message="Не удалось возобновить загрузку";}
+ }
+
+ static void prepare(QueueStore.Job j){searchPause=false;individual=false;folder=j.folder;link=j.url;format=j.format;label=j.label;title=j.title;message="Подготовка загрузки";detail="";errorLog="";resultUri=null;percent=0;unknown=true;publishing=false;cancelled=false;generation++;active=true;}
 
  public class Callback {
   public boolean cancelled(){return cancelled;}
@@ -56,7 +77,11 @@ public class DownloadService extends Service {
  void work(String u,String fmt,String videoTitle){String displayName=videoTitle.replaceAll("[\\p{Cntrl}/]", "_").replace((char)92, '_');displayName=displayName.replaceFirst("(?i)(\\.mp4)+$", "");if(displayName.isEmpty())displayName="Видео";if(displayName.length()>100)displayName=displayName.substring(0,100);final String outputName=displayName+".mp4";final long startedAt=SystemClock.elapsedRealtime();new Thread(()->{File dir=null;Uri dest=null;boolean published=false;try{
  dir=partialDir(this,u,fmt);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");File f=new File(Python.getInstance().getModule("downloader").callAttr("download",u,fmt,dir.getAbsolutePath(),new Callback()).toString());
  if(cancelled)throw new IOException("Загрузка отменена");verifyTracks(f);if(cancelled)throw new IOException("Загрузка отменена");publishing=true;ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,"video/mp4");cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VideoDownloader");cv.put(MediaStore.Downloads.IS_PENDING,1);dest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv):android.provider.DocumentsContract.createDocument(getContentResolver(),android.provider.DocumentsContract.buildDocumentUriUsingTree(Uri.parse(folder),android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(folder))),"video/mp4",outputName);if(dest==null)throw new IOException("Не удалось создать файл");try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);if(folder.isEmpty())getContentResolver().update(dest,cv,null,null);published=true;resultUri=dest;HistoryStore.add(this,dest,outputName,f.length(),SystemClock.elapsedRealtime()-startedAt); message="Сохранено: "+outputName; percent=100; detail="100%"; finish(message);
- }catch(Exception e){if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}errorLog=android.util.Log.getStackTraceString(e);message=cancelled?"Загрузка отменена":"Ошибка загрузки. Сообщить об ошибке можно в настройках.";finish(message);}finally{if(dir!=null&&published){File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();dir.delete();}final boolean success=published;new Handler(Looper.getMainLooper()).post(()->{if(success)QueueStore.complete(this);else if(!individual)QueueStore.pause(this);QueueStore.Job next=(success||individual)?QueueStore.next(this):null;if(next!=null){prepare(next);work(link,format,title);}else{active=false;stopSelf();}});}}).start();}
+ }catch(Exception e){if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}if(!cancelled)errorLog=android.util.Log.getStackTraceString(e);message=cancelled?"Загрузка отменена":"Ошибка загрузки. Сообщить об ошибке можно в настройках.";if(!cancelled)finish(message);}finally{if(dir!=null&&published){File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();dir.delete();}final boolean success=published;new Handler(Looper.getMainLooper()).post(()->{boolean temporary=searchPause;searchPause=false;
+ if(success)QueueStore.complete(this);else if(!individual&&!temporary)QueueStore.pause(this);
+ boolean advance=success||individual||temporary;
+ if(searches>0){resumeAfterSearch|=advance;active=false;started=false;getSystemService(NotificationManager.class).notify(101,ongoing("Ожидание завершения поиска",0,true));return;}
+ QueueStore.Job next=advance?QueueStore.next(this):null;if(next!=null){prepare(next);work(link,format,title);}else{active=false;started=false;stopSelf();}});}}).start();}
 
  @Override public IBinder onBind(Intent intent){return null;}
 }
