@@ -140,7 +140,7 @@ def _inspect(url, callback=None):
     if not fs:
         summary = [{k:f.get(k) for k in ('format_id','ext','vcodec','acodec','height','protocol','has_drm')} for f in info.get('formats',[])]
         raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
-    return json.dumps({'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'formats':[{'id':f[0],'label':f[1]} for f in fs]},ensure_ascii=False)
+    return json.dumps({'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':[{'id':f[0],'label':f[1]} for f in fs]},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback):
     url = normalize(url)
