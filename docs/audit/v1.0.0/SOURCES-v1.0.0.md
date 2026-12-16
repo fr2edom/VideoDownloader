@@ -6,15 +6,15 @@ These references are transcribed from the audit records; remote availability and
 
 ## Python components
 
-- CPython 3.12.15: https://github.com/python/cpython/tree/f9e83c56c657be0a74ede2b5c523de4f9191d117
+- CPython 3.12.15: https://github.com/python/cpython/tree/e848e4b09ca4bc67c0041c9ce7526dae471d4c36
 
 - yt-dlp 2026.12.12: https://github.com/yt-dlp/yt-dlp/tree/86991dfea6bcfd83eb25c29579026f60460aed13
 
-- certifi 2026.10.23: https://github.com/certifi/python-certifi/tree/a79ed76041c98c3eca6c5bfa3d09d9382e059b83
+- certifi 2026.10.23: https://github.com/certifi/python-certifi/tree/b60466c9f2882d9cf088943c650b0faac06c080c
 
 - pyelftools 0.26: https://github.com/eliben/pyelftools/tree/15bdb4ee3f0443e46d9cc03b6f1268fefc0433cf
 
-- setuptools 68.2.2: https://github.com/pypa/setuptools/tree/6ee7cfaafb4b35e5e6ccb2e7282535990474d89e
+- setuptools 68.2.2: https://github.com/pypa/setuptools/tree/2255e6366c70b9813d115ae0a0bba329affbd0ac
 
 - Construct (bundled with pyelftools 0.26): https://github.com/eliben/pyelftools/tree/v0.26/elftools/construct
 
