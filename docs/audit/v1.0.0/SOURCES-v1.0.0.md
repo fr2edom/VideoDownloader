@@ -1,6 +1,6 @@
 # VideoDownloader 1.0.0 — upstream source references
 
-Application build: bf14a77d4e08fefcb7b69e5f458c87532c0966ac. See BUILD.md and docs/audit/v0.18 for build instructions and patches.
+Application build: ffbe3f665bde54f95ed35e79e1b330bea43daccc. See BUILD.md and docs/audit/v0.18 for build instructions and patches.
 
 These references are transcribed from the audit records; remote availability and completeness have not been independently established.
 
