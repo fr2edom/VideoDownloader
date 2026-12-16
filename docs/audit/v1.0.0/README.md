@@ -5,8 +5,8 @@
 - Version: 1.0.0
 - Version code: 23
 - Architecture: arm64-v8a
-- Build commit: bf14a77
-- GitHub Actions run: 49612897078
+- Build commit: ffbe3f6
+- GitHub Actions run: 49718202046
 - Release APK: VideoDownloader.apk
 
 ## Verification results
@@ -32,3 +32,12 @@ Technical verification is complete.
 Complete corresponding source availability
 and final distribution compliance
 remain under review.
+
+## Final license update
+
+- Lucide / Feather license added.
+- Signed release build: successful.
+- APK signature and SHA-256 verified.
+- Post-update functional checks: 3 of 3 passed.
+- Previous 18 functional checks relate to the earlier build.
+- Full binary dependency comparison was not repeated.
