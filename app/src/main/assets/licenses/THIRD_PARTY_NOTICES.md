@@ -58,3 +58,10 @@ docs/audit/v0.18/APK-SHA256.txt
 Complete corresponding source availability,
 additional bundled notices and final
 distribution compliance remain under review.
+
+## Lucide / Feather icons
+
+- License: ISC / MIT (Feather-derived icons).
+- Source: https://github.com/lucide-icons/lucide
+- License text: https://github.com/lucide-icons/lucide/blob/main/LICENSE
+- Used in Android vector drawable resources.
