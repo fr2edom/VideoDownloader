@@ -67,3 +67,11 @@ Prior plan reportedly had 24 requirements. This document does not invent the mis
 - Initial source audit covers main UI, service, preferences stores, file access and Python engine. Deeper Android lifecycle, migration, signing and security review remains open.
 - Proposed independent-app identity for subsequent alpha: applicationId ru.home.vidlode, retain Java namespace initially; old VideoDownloader remains installed and untouched. This is a proposal, not an implemented change. Cross-app data transfer requires an explicit user-controlled import/export mechanism and new SAF folder permission, not private-data access. Existing unfinished downloads remain in the old application unless a dedicated verified transfer feature is implemented.
 - For alpha acceptance: install both applications simultaneously, verify launch and independent settings, queue and completed-file history, background operation, network interruption/resume, share routing, storage access, and preservation of old application files. Do not silently migrate or delete private data.
+
+## Stage 01 — 1.0.1-alpha01
+- Baseline CI run 51985389488 completed successfully, including all 11 offline regression checks.
+- Independent identity implemented: applicationId ru.home.vidlode; versionCode 24; versionName 1.0.1-alpha01; label VidLode. Java namespace remains ru.home.video. Manifest component names explicitly identify original Java classes, and shortcuts target the new package and actions.
+- Default public output folder Download/VidLode. Existing VideoDownloader app and private data remain separate. No import/export migration yet.
+- Signed alpha workflow uses existing repository release signing configuration; no signing material is committed or exported. Verifies package, version, launcher activity, label, APK signature and generates SHA256SUMS.txt and APK-INFO.txt.
+- CI commit f5ef07c7cbcb3609a6457177e35bdf63cf52efb4; run 51986438817 queued when recorded. Artifact name VidLode-1.0.1-alpha01. No claim of successful alpha build or runtime acceptance until verified.
+- Dynamic icon, new features and exact original requirements register remain open.
