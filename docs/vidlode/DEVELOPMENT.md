@@ -1,0 +1,53 @@
+# VidLode 2.0.0 — development baseline
+Date: 2026-12-26. Status: stage 00, preparation. This is a working specification, not a released APK.
+
+## Baseline and constraints
+- Base: VideoDownloader tag v1.0.0. Preserve the stable tag and main branch.
+- User acceptance of original v1.0.0 reported; independent reproduction not established.
+- Development branch: vidlode/develop (temporary separation; dedicated repository may be established separately).
+- Android 10+ (API 29), arm64-v8a, applicationId ru.home.video, baseline versionCode 23.
+- Preserve existing application data, original icon geometry, Nothing OS styling and stable downloader behaviors.
+- Upgrade requires original signing certificate and versionCode >23. Same applicationId cannot coexist as two installed apps. Do not silently change applicationId or signing key.
+- Device-local operation; no mandatory home server or VPS.
+- Baseline build: JDK 17, Gradle 8.9, AGP 8.7.3, SDK 35, Chaquopy 17.2.0, Python 3.12, yt-dlp 2026.12.12. Dependencies should not be changed before baseline verification.
+- GPL-3.0 and third-party notices/source obligations retained.
+
+## Recovered roadmap (partial)
+| Milestone | Scope |
+|---|---|
+| 1.0.x | VidLode foundation and regression protection |
+| 1.1 | Download manager |
+| 1.2–1.2.1 | Media library and widgets |
+| 1.3 | Additional supported sources |
+| 1.4 | Automation |
+| 1.5 | yt-dlp improvements |
+| 1.6 | HTTP/HLS/DASH |
+| 1.7–1.7.1 | Browser and ad blocking |
+| 1.8 | Video discovery |
+| 1.8.1–1.8.9 | Player, site players, history, series library and further multimedia features; exact remaining mapping requires recovery |
+| 1.8.10 | Requirement 023: stream to VLC on the same Wi-Fi network; local HTTP, access control, Range for files |
+| 1.8.11 | Requirement 024: DLNA/UPnP AV for compatible Smart TVs incl. Samsung Tizen and LG webOS |
+| 1.8.12 | Requirement 024: Google Cast on compatible receivers |
+| 1.8.13 | Format compatibility and transcoding |
+| 1.9 | Integration and optimization |
+| 2.0.0 | Stable release |
+
+Dynamic icon: preserve bird geometry; white idle, blue downloading, yellow paused, green completed, red error, purple playback; five backgrounds, settings persistence, no interruption of active downloads. Android launcher support must be validated; exact behavior may be launcher-dependent.
+
+Prior plan reportedly had 24 requirements. This document does not invent the missing original identifiers/text. Reconcile against the original plan before marking any requirement complete. Downloading and playback must respect source access rights; universal site/TV support cannot be guaranteed.
+
+## Stage 00 exit criteria
+- [x] Verify baseline configuration and repository access.
+- [x] Isolate development branch from stable tag.
+- [ ] Recover exact requirement register and unresolved roadmap details.
+- [ ] Audit original source, data store, signing and existing tests.
+- [ ] Run baseline build and test commands; record CI run and artifacts.
+- [ ] Confirm migration strategy and regression acceptance checklist.
+
+## Stage 01 proposed first build: 1.0.1-alpha01
+- Rename visible application and project branding; preserve package identity and existing data.
+- Keep download engine versions and functionality unchanged initially.
+- Add automated regression tests with failing test before behavior changes; enable CI for the isolated development branch.
+- Choose a monotonic versionCode after confirming signing/upgrade path.
+- Verify on Samsung S26 Ultra and realme C53: installation over existing APK (same signer), existing downloads/settings, queue, pause/resume, cancel/restart, interrupted network, screen-off downloading, Share intent, single-task behavior, file access and notifications.
+- Publish no stable release until CI and device acceptance pass. Keep changelog, source snapshot, hashes and license notices.
