@@ -157,12 +157,31 @@ def _download(url, fmt, directory, callback):
                 fraction=min(1,d.get('downloaded_bytes',0)/total) if total else 0
                 n=int((stage+fraction)*45) if audio else int(fraction*100)
                 callback.report(n, float(d.get('speed') or 0), int(d.get('eta') if d.get('eta') is not None else -1), int(d.get('downloaded_bytes') or 0), int(total), 'Видео' if stage == 0 else 'Звук')
-        with yt_dlp.YoutubeDL({**options(),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+        # HLS manifest requests can fail before yt-dlp's fragment retries start.
+        # Retry the same selected representation and output template; do not
+        # substitute formats/CDNs or delete existing partial files.
+        for attempt in range(3):
+            if callback.cancelled():
+                raise RuntimeError('Загрузка отменена')
             try:
-                result=y.process_ie_result(copy.deepcopy(info), download=True)
-                return y.prepare_filename(result)
+                with yt_dlp.YoutubeDL({**options(),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+                    result=y.process_ie_result(copy.deepcopy(info), download=True)
+                    if callback.cancelled():
+                        raise RuntimeError('Загрузка отменена')
+                    return y.prepare_filename(result)
             except Exception as e:
-                raise RuntimeError('CDN (из списка форматов): '+host+'; '+str(e)) from e
+                if callback.cancelled():
+                    raise RuntimeError('Загрузка отменена') from e
+                msg = str(e).lower()
+                permanent = any(x in msg for x in ('certificate verify failed', 'certificate_verify_failed', 'certificate verification', 'hostname mismatch', 'self-signed certificate', 'http error 403', 'http error 401', 'http error 404', 'forbidden', 'unauthorized', 'drm', 'загрузка отменена'))
+                transient = any(x in msg for x in ('timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'connection aborted', 'connection refused', 'network is unreachable', 'broken pipe', 'unexpected eof', 'incomplete read', 'incompleteread'))
+                if attempt == 2 or permanent or not transient:
+                    raise RuntimeError('CDN (из списка форматов): '+host+'; '+str(e)) from e
+                # Short polling keeps cancellation responsive during backoff.
+                for _ in range((8, 20)[attempt]):
+                    if callback.cancelled():
+                        raise RuntimeError('Загрузка отменена') from e
+                    time.sleep(0.25)
     v=fetch(video,0,'video.%(ext)s')
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
