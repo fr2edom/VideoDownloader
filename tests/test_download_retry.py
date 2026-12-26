@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app" / "src" / "main" / "python"))
 import downloader
@@ -28,7 +28,7 @@ class DownloadRetryTests(unittest.TestCase):
             if isinstance(effect, Exception):
                 raise effect
             return effect
-        ydl = Mock()
+        ydl = MagicMock()
         ydl.__enter__.return_value = ydl
         ydl.process_ie_result.side_effect = process
         ydl.prepare_filename.return_value = "video.mp4"
