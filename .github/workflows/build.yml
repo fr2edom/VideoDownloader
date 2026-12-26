@@ -29,6 +29,11 @@ jobs:
         run: python -m pip install 'yt-dlp==2026.12.12'
       - name: Run downloader regression tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Run queue priority policy tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/queue-tests"
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java tests/java/QueuePriorityTest.java
+          java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueuePriorityTest
       - name: Restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -51,8 +56,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='25'" release/APK-INFO.txt
-          grep -F "versionName='1.0.1-alpha01-fix1'" release/APK-INFO.txt
+          grep -F "versionCode='26'" release/APK-INFO.txt
+          grep -F "versionName='1.1.0-alpha01'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           cd release
@@ -62,6 +67,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.0.1-alpha01-fix1
+          name: VidLode-1.1.0-alpha01
           path: release/
           if-no-files-found: error
