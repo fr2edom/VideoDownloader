@@ -24,9 +24,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Install pinned downloader for offline regression tests
+        run: python -m pip install 'yt-dlp==2026.12.12'
+      - name: Run downloader regression tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
       - run: gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: VideoDownloader-debug
+          name: VidLode-baseline-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
