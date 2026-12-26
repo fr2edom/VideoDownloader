@@ -24,7 +24,7 @@ Date: 2026-12-26. Status: stage 00, preparation. This is a working specification
 | 1.6 | HTTP/HLS/DASH |
 | 1.7–1.7.1 | Browser and ad blocking |
 | 1.8 | Video discovery |
-| 1.8.1–1.8.9 | Player, site players, history, series library and further multimedia features; exact remaining mapping requires recovery |
+| 1.8.1–1.8.9 | 1.8.1 player; 1.8.2 site players; 1.8.3 viewing history; 1.8.4 movie library; 1.8.5 viewing widgets; 1.8.6 torrents; 1.8.7 torrent streaming; 1.8.8 cache; 1.8.9 torrent history (recovered from prior conversation) |
 | 1.8.10 | Requirement 023: stream to VLC on the same Wi-Fi network; local HTTP, access control, Range for files |
 | 1.8.11 | Requirement 024: DLNA/UPnP AV for compatible Smart TVs incl. Samsung Tizen and LG webOS |
 | 1.8.12 | Requirement 024: Google Cast on compatible receivers |
@@ -32,7 +32,7 @@ Date: 2026-12-26. Status: stage 00, preparation. This is a working specification
 | 1.9 | Integration and optimization |
 | 2.0.0 | Stable release |
 
-Dynamic icon: preserve bird geometry; white idle, blue downloading, yellow paused, green completed, red error, purple playback; five backgrounds, settings persistence, no interruption of active downloads. Android launcher support must be validated; exact behavior may be launcher-dependent.
+Dynamic icon: preserve bird geometry; white idle, blue downloading, yellow paused, green completed, red error, purple playback; five backgrounds (transparent, black, white, gray, system), manual color, disable dynamic mode, settings persistence, no interruption of active downloads. Android launcher support must be validated; exact behavior may be launcher-dependent.
 
 Prior plan reportedly had 24 requirements. This document does not invent the missing original identifiers/text. Reconcile against the original plan before marking any requirement complete. Downloading and playback must respect source access rights; universal site/TV support cannot be guaranteed.
 
@@ -51,3 +51,12 @@ Prior plan reportedly had 24 requirements. This document does not invent the mis
 - Choose a monotonic versionCode after confirming signing/upgrade path.
 - Verify on Samsung S26 Ultra and realme C53: installation over existing APK (same signer), existing downloads/settings, queue, pause/resume, cancel/restart, interrupted network, screen-off downloading, Share intent, single-task behavior, file access and notifications.
 - Publish no stable release until CI and device acceptance pass. Keep changelog, source snapshot, hashes and license notices.
+
+## Stage 00 source review (2026-12-26)
+- Actual baseline uses Java + Python, not Kotlin. Do not introduce a Kotlin migration during baseline verification.
+- MainActivity.java: share intake, queue, settings and UI; DownloadService.java: foreground download worker, partial files, publishing and audio/video merge; downloader.py: source validation, extraction, formats, resume and retry.
+- QueueStore: SharedPreferences queue/jobs, persisted taskId/recordId/videoId, folder, pause and hold flags. HistoryStore: SharedPreferences history/items and content URIs. FolderAccess: SAF access and write probe. Partial files reside under filesDir/partial. Default destination Download/VideoDownloader. Preserve these in regression checks.
+- Current Python and Java validation restrict sources to VK/VK Video/OK/Rutube. Expansion belongs to later milestones.
+- Independent app was previously requested: a separate applicationId enables coexistence but cannot automatically read the old app's private preferences or partial files. Use an explicit export/import design if coexistence is selected. Preserve the old app and data. Do not decide identity solely to simplify upgrades.
+- Existing build workflow only watches main and develop-v0.18; add isolated debug CI for vidlode/develop. Release workflow is not changed. Debug APK is not a migration test or stable release.
+- Exact original requirements 001–022 remain unverified. Recovered roadmap is not a substitute for that register.
