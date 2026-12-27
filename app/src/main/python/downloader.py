@@ -4,6 +4,8 @@ from urllib.parse import parse_qs
 from yt_dlp.version import __version__
 from urllib.parse import urlparse, urlunparse
 import yt_dlp
+from contextlib import nullcontext
+from live_rate import LiveRate, native_rate_scope
 
 def validate(url):
     p = urlparse(url)
@@ -199,7 +201,7 @@ def _inspect(url, callback=None):
         raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
     return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':[{'id':f[0],'label':f[1],'size':selected_size(info,f[0])} for f in fs]},ensure_ascii=False)
 
-def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10):
+def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):
     url = normalize(url)
     info = extract(url, callback)
     check_cancelled(callback)
@@ -224,7 +226,14 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10):
                 raise RuntimeError('Загрузка отменена')
             try:
                 callback.beginStream(stage)
-                with yt_dlp.YoutubeDL({**options(callback,rate_limit,retry_limit),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+                opts = {**options(callback,rate_limit,retry_limit),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}
+                if live_rate:
+                    # Native HTTP/HLS/DASH use the per-block hook. Keep a bounded
+                    # block size and one fragment worker; retain the initial
+                    # static rate as fallback for non-native downloaders.
+                    opts.update(buffersize=64*1024, noresizebuffer=True, concurrent_fragment_downloads=1, hls_prefer_native=True)
+                scope = native_rate_scope(LiveRate(callback)) if live_rate else nullcontext()
+                with scope, yt_dlp.YoutubeDL(opts) as y:
                     result=y.process_ie_result(copy.deepcopy(info), download=True)
                     if callback.cancelled():
                         raise RuntimeError('Загрузка отменена')
@@ -258,8 +267,8 @@ def inspect(url, callback=None):
     except Exception as e:
         raise RuntimeError(diagnostic()) from e
 
-def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10):
+def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):
     try:
-        return _download(url, fmt, directory, callback, rate_limit, retry_limit)
+        return _download(url, fmt, directory, callback, rate_limit, retry_limit, live_rate)
     except Exception as e:
         raise RuntimeError(diagnostic()) from e
