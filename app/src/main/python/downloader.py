@@ -41,12 +41,18 @@ def cancel_sleep(seconds, callback=None):
     check_cancelled(callback)
 
 
+def notify_retry(callback):
+    if callback is not None:
+        callback.retry()
+
+
 def options(callback=None):
     def retry_delay(n):
         delay = min(30, 2 ** min(n, 5))
         if callback is None:
             return delay
         cancel_sleep(delay, callback)
+        notify_retry(callback)
         return 0
     return {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
             'retries': 10, 'fragment_retries': 10, 'extractor_retries': 0,
@@ -66,6 +72,7 @@ def extract_one(url, callback=None):
             if attempt == 5 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution', 'connection aborted', 'connection refused', 'network is unreachable', 'broken pipe', 'unexpected eof')):
                 raise
             cancel_sleep((2, 4, 8, 15, 30)[attempt], callback)
+            notify_retry(callback)
         else:
             check_cancelled(callback)
             return result
@@ -109,6 +116,7 @@ def resolve_ok_clip(url, callback=None):
             check_cancelled(callback)
             if attempt == 5: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
             cancel_sleep((2, 4, 8, 15, 30)[attempt], callback)
+            notify_retry(callback)
 
 def extract(url, callback=None):
     original = url
@@ -121,6 +129,7 @@ def extract(url, callback=None):
         if not match or (callback and callback.cancelled()) or not any(x in msg for x in ('unable to extract player', 'unsupported url', 'incomplete read', 'incompleteread', 'timeout', 'timed out')):
             raise
         try:
+            notify_retry(callback)
             return extract_one('https://ok.ru/videoembed/' + match.group(1), callback)
         except Exception as fallback:
             if original != url:
@@ -161,6 +170,21 @@ def formats(info):
         return sorted(result,key=lambda x:(order.get(json.loads(x[0])[0],0),x[2],x[3]),reverse=True)
     return sorted(result,key=lambda x:(x[2],x[3]),reverse=True)
 
+def stream_size(info, fid):
+    if not fid: return 0
+    for item in info.get('formats', []):
+        if item.get('format_id') == fid:
+            try: return max(0, int(item.get('filesize') or item.get('filesize_approx') or 0))
+            except (TypeError, ValueError, OverflowError): return 0
+    return 0
+
+
+def selected_size(info, fmt):
+    v, a = json.loads(fmt)
+    video, audio = stream_size(info, v), stream_size(info, a)
+    return video + audio if video and (not a or audio) else 0
+
+
 def _inspect(url, callback=None):
     url = normalize(url)
     info = extract(url, callback)
@@ -168,7 +192,7 @@ def _inspect(url, callback=None):
     if not fs:
         summary = [{k:f.get(k) for k in ('format_id','ext','vcodec','acodec','height','protocol','has_drm')} for f in info.get('formats',[])]
         raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
-    return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':[{'id':f[0],'label':f[1]} for f in fs]},ensure_ascii=False)
+    return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':[{'id':f[0],'label':f[1],'size':selected_size(info,f[0])} for f in fs]},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback):
     url = normalize(url)
@@ -176,6 +200,7 @@ def _download(url, fmt, directory, callback):
     check_cancelled(callback)
     if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
     video,audio=json.loads(fmt)
+    callback.configure(bool(audio),stream_size(info,video),stream_size(info,audio))
     def fetch(fid, stage, template):
         selected = next(f for f in info['formats'] if f['format_id'] == fid)
         host = urlparse(selected['url']).hostname or 'unknown'
@@ -193,11 +218,15 @@ def _download(url, fmt, directory, callback):
             if callback.cancelled():
                 raise RuntimeError('Загрузка отменена')
             try:
+                callback.beginStream(stage)
                 with yt_dlp.YoutubeDL({**options(callback),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
                     result=y.process_ie_result(copy.deepcopy(info), download=True)
                     if callback.cancelled():
                         raise RuntimeError('Загрузка отменена')
-                    return y.prepare_filename(result)
+                    filename = y.prepare_filename(result)
+                    if os.path.isfile(filename):
+                        callback.streamFinished(stage, os.path.getsize(filename))
+                    return filename
             except Exception as e:
                 if callback.cancelled():
                     raise RuntimeError('Загрузка отменена') from e
@@ -208,6 +237,7 @@ def _download(url, fmt, directory, callback):
                     raise RuntimeError('CDN (из списка форматов): '+host+'; '+str(e)) from e
                 # Short polling keeps cancellation responsive during backoff.
                 cancel_sleep((2, 5)[attempt], callback)
+                notify_retry(callback)
     v=fetch(video,0,'video.%(ext)s')
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
