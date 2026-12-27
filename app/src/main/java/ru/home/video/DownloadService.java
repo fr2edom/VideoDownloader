@@ -1,4 +1,5 @@
 package ru.home.video;
+
 import android.app.*;
 import android.content.*;
 import android.os.*;
@@ -7,121 +8,299 @@ import android.provider.MediaStore;
 import com.chaquo.python.Python;
 import java.io.*;
 import java.nio.file.Files;
-public class DownloadService extends Service {
- static volatile boolean active=false,cancelled=false,individual=false; static volatile String folder="";
- static volatile DownloadService instance;
- static volatile DownloadMetrics metrics;
- static volatile int jobRateKiB,globalRateKiB;
- static volatile long jobEstimate;
- static DownloadMetrics.Snapshot statsFor(Context context,QueueStore.Job job){
-  DownloadMetrics live=metrics;
-  if(active&&live!=null&&job.taskId.equals(taskId))return live.snapshot(SystemClock.elapsedRealtime());
-  return MetricsStore.load(context,job.taskId).snapshot(SystemClock.elapsedRealtime());
- }
- private PowerManager.WakeLock lock;
- private long last;
- private static volatile long lastActivity;
- private final Handler monitor = new Handler(Looper.getMainLooper());
- private final Runnable watchdog = new Runnable(){public void run(){if(QueueRunPolicy.stalled(active,cancelled,publishing,SystemClock.elapsedRealtime()-lastActivity)){QueueDiagnostics.log(DownloadService.this,"watchdog: no progress for 120s");requestPause(DownloadService.this);errorLog="Нет активности загрузки более 120 секунд. Очередь приостановлена; ожидание завершения сетевой операции."; }monitor.postDelayed(this,1000);}};
- static synchronized void requestPause(Context context){QueueStore.pause(context);individual=false;searchPause=false;resumeAfterSearch=false;if(active&&!publishing){cancelled=true;message="Приостановка загрузки…";detail="Ожидание завершения текущей операции";}QueueDiagnostics.log(context,"global pause active="+active+" publishing="+publishing+" searches="+searches);}
- private static synchronized void beginPublishing() throws IOException {if(cancelled)throw new IOException("Загрузка отменена");publishing=true;}
- static void logState(Context context,String event){QueueDiagnostics.log(context,event+" generation="+generation+" active="+active+" cancelled="+cancelled+" publishing="+publishing+" searches="+searches+" paused="+QueueStore.paused(context));}
- static volatile String link="", format="", label="", title="", message="", detail="", errorLog="";
- static volatile int percent=0; static volatile boolean unknown=true,publishing=false;
- static volatile Uri resultUri; static volatile long generation=0;
- static void update(int n,double speed,int eta,long bytes,long total,String stage){if(cancelled)return;lastActivity=SystemClock.elapsedRealtime();percent=Math.min(99,Math.max(0,n));unknown=total<=0;message="Загрузка: "+stage;detail=(total>0?percent+"% · ":"")+String.format(java.util.Locale.US,"%.1f / %s МБ · %.2f МБ/с",bytes/1048576.0,total>0?String.format(java.util.Locale.US,"%.1f",total/1048576.0):"?",speed/1048576)+(eta>=0?" · осталось: "+eta+" с":"");report(n,speed,eta,total,stage);}
+import java.util.*;
 
+public class DownloadService extends Service {
  private static final String CHANNEL="downloads";
- @Override public void onCreate(){super.onCreate();instance=this;getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Загрузки",NotificationManager.IMPORTANCE_LOW));monitor.post(watchdog);logState(this,"service created");}
- private Notification.Builder builder(String message){return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("VidLode").setContentText(message).setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).setOnlyAlertOnce(true);}
- private Notification ongoing(String message,int n,boolean unknown){return builder(message).setOngoing(true).setProgress(100,n,unknown).addAction(new Notification.Action.Builder(null,"Отменить",PendingIntent.getService(this,1,new Intent(this,DownloadService.class).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build()).build();}
- @Override public int onStartCommand(Intent intent,int flags,int id){if(intent!=null&&"cancel".equals(intent.getAction())){if(searches>0||active)requestPause(this);return START_NOT_STICKY;}startForeground(101,ongoing("Подготовка загрузки",0,true));if(!active){stopSelf();return START_NOT_STICKY;}PowerManager pm=getSystemService(PowerManager.class);if(lock==null){lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VidLode:download");lock.acquire(6*60*60*1000L);}if(intent!=null && "start".equals(intent.getAction()) && !started){started=true; work(link,format,title);}return START_NOT_STICKY;}
- public static void report(int n,double speed,int eta,long total,String stage){DownloadService s=instance;if(s==null)return;long now=SystemClock.elapsedRealtime();if(now-s.last<1000)return;s.last=now;String msg=stage+" · "+n+"% · "+String.format(java.util.Locale.US,"%.2f МБ/с",speed/1048576)+(eta>=0?" · "+eta+" с":"");s.getSystemService(NotificationManager.class).notify(101,s.ongoing(msg,Math.min(99,Math.max(0,n)),total<=0));}
- public static void finish(String msg){DownloadService s=instance;if(s!=null)s.getSystemService(NotificationManager.class).notify(102,s.builder(msg).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
- @Override public void onTimeout(int startId,int fgsType){requestPause(this);logState(this,"foreground service timeout");stopSelf();}
- @Override public void onDestroy(){monitor.removeCallbacks(watchdog);logState(this,"service destroyed");if(instance==this)instance=null;if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
- private boolean started=false;
- // Search gate: all transitions run on the main looper; worker reads volatile state.
- static volatile int searches=0;
- static boolean searchPause=false, resumeAfterSearch=false;
+ private static final long RESERVE=64L*1024*1024;
+ private static final Handler MAIN=new Handler(Looper.getMainLooper());
+ private static final ParallelRegistry<Worker> workers=new ParallelRegistry<>();
+ private static final Object PUBLICATION_LOCK=new Object();
+ static volatile DownloadService instance;
+ static volatile boolean active=false;
+ static volatile int searches=0,globalRateKiB=0;
+ static boolean resumeAfterSearch=false;
+ private static boolean launchPending=false;
+ static volatile long generation=0;
+ static volatile String errorLog="";
+ private PowerManager.WakeLock lock;
+ private boolean stopping=false;
+ private long lastNotification=0;
+
+ // Scheduler and queue mutations belong to the main looper. Workers own
+ // their own cancellation, media state and metrics; no global task identity.
+ static final class Worker {
+  final DownloadService owner;
+  final QueueStore.Job job;
+  final File dir;
+  final DownloadMetrics stats;
+  final int retries;
+  final long serial;
+  volatile int rateKiB,percent=0;
+  volatile boolean cancelled=false,publishing=false,unknown=true;
+  volatile long lastActivity=SystemClock.elapsedRealtime();
+  volatile String phase="formats",detail="Подготовка загрузки",failure="";
+  Worker(DownloadService service,QueueStore.Job j,File dir,int retries,long serial){
+   owner=service;job=j;this.dir=dir;this.retries=retries;this.serial=serial;
+   rateKiB=j.rateKiB;stats=MetricsStore.load(service,j.taskId);
+  }
+  synchronized boolean cancel(String reason){
+   if(publishing||cancelled)return false;
+   cancelled=true;detail="Приостановка…";if(!reason.isEmpty())failure=reason;return true;
+  }
+  synchronized void beginPublishing() throws IOException {
+   if(cancelled)throw new IOException("Загрузка отменена");
+   publishing=true;phase="publish";detail="Сохранение файла";
+  }
+  long rateBytes(){return ParallelPolicy.share(globalRateKiB,rateKiB,workers.size());}
+  void beat(String phase){this.phase=phase;lastActivity=SystemClock.elapsedRealtime();}
+ }
+ static Worker worker(String id){return workers.get(id);}
+ static boolean isRunning(String id){return workers.get(id)!=null;}
+ static int runningCount(){return workers.size();}
+ static int slots(Context c){return ParallelPolicy.slots(QueueStore.prefs(c).getInt("parallelSlots",1));}
+ static boolean setTaskRate(String id,int rate){Worker w=worker(id);if(w==null)return false;w.rateKiB=rate;return true;}
+ static DownloadMetrics.Snapshot statsFor(Context context,QueueStore.Job job){
+  Worker w=worker(job.taskId);
+  return (w==null?MetricsStore.load(context,job.taskId):w.stats).snapshot(SystemClock.elapsedRealtime());
+ }
+ static double aggregateSpeed(){double n=0;long now=SystemClock.elapsedRealtime();for(Worker w:workers.snapshot())if(!w.cancelled&&!w.publishing)n+=w.stats.snapshot(now).speed;return n;}
+ static boolean anyPublishing(){for(Worker w:workers.snapshot())if(w.publishing)return true;return false;}
+ static void logState(Context context,String event){QueueDiagnostics.log(context,event+" running="+workers.size()+" searches="+searches+" paused="+QueueStore.paused(context));}
+ private static void logWorker(Worker w,String event){QueueDiagnostics.log(w.owner,event+" worker="+w.serial+" phase="+w.phase+" cancelled="+w.cancelled+" publishing="+w.publishing+" running="+workers.size());}
+ private static void refreshActive(){active=launchPending||workers.size()>0;generation++;}
+ static void requestPause(Context context){
+  QueueStore.pause(context);resumeAfterSearch=false;
+  for(Worker w:workers.snapshot())if(w.cancel(""))logWorker(w,"global pause worker");
+  logState(context,"global pause");
+ }
+ static boolean pauseTask(Context c,String id){
+  Worker w=worker(id);if(w==null||w.publishing||w.cancelled)return false;
+  QueueStore.hold(c,w.job,true);
+  boolean ok=w.cancel("");if(ok)logWorker(w,"individual pause");return ok;
+ }
+ static void requestStart(Context context){
+  if(QueueStore.paused(context)||QueueStore.blocked(context))return;
+  if(searches>0){resumeAfterSearch=true;return;}
+  DownloadService service=instance;
+  if(service!=null&&!service.stopping){service.pump();return;}
+  if(launchPending)return;
+  // Do not admit replacement workers while an old service is draining.
+  if(workers.size()>0)return;
+  launchPending=true;refreshActive();
+  try{context.startForegroundService(new Intent(context,DownloadService.class).setAction("start"));}
+  catch(Exception e){launchPending=false;refreshActive();QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);}
+ }
+ static void settingsChanged(Context c){if(instance!=null&&!instance.stopping)instance.pump();}
+ // Preserve the existing search gate; all current transfers drain before inspection.
  static void beginSearch(){
   searches++;
-  if(active){resumeAfterSearch=true;if(!cancelled&&!publishing){searchPause=true;cancelled=true;}}
+  if(active){resumeAfterSearch=true;for(Worker w:workers.snapshot())if(w.cancel(""))logWorker(w,"search pause");}
  }
  static void endSearch(Context context){
   if(searches>0)searches--;
   if(searches!=0)return;
   boolean resume=resumeAfterSearch;resumeAfterSearch=false;
-  if(active)return;
-  DownloadService s=instance;
-  QueueStore.Job next=resume?QueueStore.next(context):null;
-  if(next==null){if(s!=null)s.stopSelf();return;}
-  prepare(next);
-  if(s!=null){s.started=true;s.work(link,format,title);}
-  else try{context.startForegroundService(new Intent(context,DownloadService.class).setAction("start"));}
-  catch(Exception e){active=false;QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);message="Не удалось возобновить загрузку";}
+  if(resume&&!QueueStore.paused(context)&&!QueueStore.blocked(context))requestStart(context);
+  else if(instance!=null)instance.pump();
  }
-
- static volatile String recordId="",taskId="",videoId="";
- static void prepare(QueueStore.Job j){metrics=null;jobRateKiB=j.rateKiB;jobEstimate=j.estimatedBytes;lastActivity=SystemClock.elapsedRealtime();recordId=j.recordId;taskId=j.taskId;videoId=j.videoId;searchPause=false;individual=false;folder=j.folder;link=j.url;format=j.format;label=j.label;title=j.title;message="Подготовка загрузки";detail="";errorLog="";resultUri=null;percent=0;unknown=true;publishing=false;cancelled=false;generation++;active=true;}
-
- public class Callback {
-  private final DownloadMetrics stats;
-  private final String statsTaskId;
-  private long lastCheckpoint;
-  Callback(DownloadMetrics stats,String id){this.stats=stats;statsTaskId=id;}
-  private void checkpoint(boolean force){long now=SystemClock.elapsedRealtime();if(force||now-lastCheckpoint>=5000){lastCheckpoint=now;MetricsStore.save(DownloadService.this,statsTaskId,stats,now,false);}}
-  public void configure(boolean paired,long video,long audio){stats.configure(paired,video,audio);checkpoint(true);}
-  public void beginStream(int index){stats.beginStream(index);}
-  public void streamFinished(int index,long bytes){stats.finished(index,bytes,SystemClock.elapsedRealtime());checkpoint(true);}
-  public void retry(){stats.retry();checkpoint(true);}
-  public long rateBytes(){return ((long)QueueControls.effectiveRate(globalRateKiB,jobRateKiB))*1024L;}
-  public void rateHeartbeat(){if(!cancelled&&statsTaskId.equals(taskId)){lastActivity=SystemClock.elapsedRealtime();checkpoint(false);}}
-  public boolean cancelled(){return cancelled;}
-  public void attempt(int n){if(cancelled)return;lastActivity=SystemClock.elapsedRealtime();message="Подготовка загрузки";detail="Получение форматов: попытка "+n+" из 6";logState(DownloadService.this,"extract attempt "+n);}
-  public void report(int n,double speed,int eta,long bytes,long total,String stage){if(cancelled)return;long now=SystemClock.elapsedRealtime();stats.sample("Звук".equals(stage)?1:0,bytes,total,speed,eta,now);checkpoint(false);DownloadMetrics.Snapshot m=stats.snapshot(now);int remainingSeconds=m.remaining()>=0&&m.speed>0?(int)Math.min(Integer.MAX_VALUE,m.remaining()/m.speed):-1;update(Math.max(0,m.percent()),m.speed,remainingSeconds,m.loaded,m.total,stage);}
-
+ private final Runnable watchdog=new Runnable(){public void run(){
+  long now=SystemClock.elapsedRealtime();
+  for(Worker w:workers.snapshot()){
+   if(w.owner!=DownloadService.this)continue;
+   if(QueueRunPolicy.stalled(true,w.cancelled,w.publishing,now-w.lastActivity)){
+    String reason="Нет активности более 120 секунд ("+w.phase+")";
+    try{QueueStore.fail(DownloadService.this,w.job.taskId,reason);if(w.cancel(reason))logWorker(w,"watchdog: no progress for 120s idleMs="+(now-w.lastActivity));}
+    catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(DownloadService.this);}
+   }
+  }
+  notification();if(!stopping)monitor.postDelayed(this,1000);
+ }};
+ private final Handler monitor=new Handler(Looper.getMainLooper());
+ @Override public void onCreate(){
+  super.onCreate();instance=this;
+  getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Загрузки",NotificationManager.IMPORTANCE_LOW));
+  monitor.postDelayed(watchdog,1000);logState(this,"service created");
+ }
+ private Notification.Builder builder(String message){
+  return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("VidLode").setContentText(message)
+   .setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).setOnlyAlertOnce(true);
+ }
+ private Notification ongoing(String message){
+  return builder(message).setOngoing(true).setProgress(100,0,true)
+   .addAction(new Notification.Action.Builder(null,"Приостановить все",PendingIntent.getService(this,1,new Intent(this,DownloadService.class).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build()).build();
+ }
+ private void notification(){
+  if(stopping||instance!=this)return;
+  long now=SystemClock.elapsedRealtime();if(now-lastNotification<1000)return;lastNotification=now;
+  String s=searches>0?"Ожидание поиска":QueueStore.paused(this)?"Приостановка очереди":"Загрузок: "+workers.size()+" / "+slots(this)+" · "+String.format(Locale.US,"%.2f МБ/с",aggregateSpeed()/1048576);
+  getSystemService(NotificationManager.class).notify(101,ongoing(s));
+ }
+ private void finishMessage(String message){if(instance==this)getSystemService(NotificationManager.class).notify(102,builder(message).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
+ @Override public int onStartCommand(Intent intent,int flags,int id){
+  stopping=false;
+  if(intent!=null&&"cancel".equals(intent.getAction())){requestPause(this);pump();return START_NOT_STICKY;}
+  startForeground(101,ongoing("Подготовка загрузок"));
+  launchPending=false;refreshActive();globalRateKiB=QueueControls.rate(QueueStore.prefs(this).getInt("globalRateKiB",0));
+  if(lock==null){PowerManager pm=getSystemService(PowerManager.class);lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VidLode:download");lock.acquire(6*60*60*1000L);}
+  pump();return START_NOT_STICKY;
+ }
+ private void stopIdle(){if(workers.size()==0&&!launchPending){stopping=true;stopSelf();}}
+ @Override public void onTimeout(int startId,int fgsType){requestPause(this);logState(this,"foreground service timeout");stopping=true;stopSelf();}
+ @Override public void onDestroy(){
+  stopping=true;monitor.removeCallbacks(watchdog);
+  for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("");
+  if(instance==this){instance=null;launchPending=false;refreshActive();}
+  if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);
+  logState(this,"service destroyed");super.onDestroy();
+ }
+ private boolean memoryLow(){
+  ActivityManager manager=getSystemService(ActivityManager.class);if(manager==null)return false;
+  ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();manager.getMemoryInfo(info);
+  return info.lowMemory;
+ }
+ private long remaining(Worker w){
+  DownloadMetrics.Snapshot m=w.stats.snapshot(SystemClock.elapsedRealtime());
+  return ParallelPolicy.remaining(m.total>0?m.total:w.job.estimatedBytes,m.loaded);
+ }
+ private boolean spaceFor(QueueStore.Job j){
+  long available=new StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes(),reserved=0;
+  for(Worker w:workers.snapshot()){long n=remaining(w);if(n>Long.MAX_VALUE-reserved)return false;reserved+=n;}
+  long loaded=MetricsStore.load(this,j.taskId).snapshot(SystemClock.elapsedRealtime()).loaded;
+  return ParallelPolicy.enoughSpace(available,RESERVE,reserved,ParallelPolicy.remaining(j.estimatedBytes,loaded));
+ }
+ private void pump(){
+  if(instance!=this||stopping)return;
+  try{
+   if(searches==0&&!QueueStore.paused(this)&&!QueueStore.blocked(this)){
+    Set<String> excluded=workers.ids();
+    while(workers.size()<slots(this)){
+     if(!ParallelPolicy.canStart(slots(this),workers.size(),memoryLow())){logState(this,"admission deferred: low memory");break;}
+     QueueStore.Job j=QueueStore.next(this,excluded);if(j==null)break;
+     excluded.add(j.taskId);
+     if(HistoryStore.hasTask(this,j.taskId)){QueueStore.complete(this,j.taskId);logState(this,"already published task recovered");continue;}
+     File dir;
+     try{dir=partialDir(this,j.url,j.format);}catch(Exception e){QueueStore.fail(this,j.taskId,"Не удалось определить каталог загрузки");continue;}
+     if(workers.hasPath(dir.getAbsolutePath()))continue;
+     if(!spaceFor(j)){QueueStore.fail(this,j.taskId,"Недостаточно свободного места (оценка)");logState(this,"admission rejected: storage");continue;}
+     Worker w=new Worker(this,j,dir,QueueControls.retries(QueueStore.prefs(this).getInt("mediaRetries",10)),++generation);
+     if(!workers.reserve(j.taskId,dir.getAbsolutePath(),w))continue;
+     refreshActive();w.stats.start(SystemClock.elapsedRealtime());logWorker(w,"worker start priority="+j.priority);
+     try{new Thread(()->work(w),"VidLode-"+w.serial).start();}
+     catch(RuntimeException e){w.stats.stop(SystemClock.elapsedRealtime());workers.release(j.taskId,w);refreshActive();QueueStore.fail(this,j.taskId,"Не удалось запустить поток");}
+    }
+   }
+   if(workers.size()==0&&searches==0)stopIdle();
+   else if(workers.size()==0&&searches>0&&!resumeAfterSearch)stopIdle();
+   notification();
+  }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(this);if(workers.size()==0)stopIdle();}
+ }
+ public final class Callback {
+  private final Worker w;private long lastCheckpoint;
+  Callback(Worker w){this.w=w;}
+  private void checkpoint(boolean force){long now=SystemClock.elapsedRealtime();if(force||now-lastCheckpoint>=5000){lastCheckpoint=now;MetricsStore.save(DownloadService.this,w.job.taskId,w.stats,now,false);}}
+  public void configure(boolean paired,long video,long audio){w.stats.configure(paired,video,audio);checkpoint(true);}
+  public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
+  public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
+  public void retry(){w.stats.retry();w.beat("retry");checkpoint(true);}
+  public long rateBytes(){return w.rateBytes();}
+  public void rateHeartbeat(){if(!w.cancelled){w.beat("rate_wait");checkpoint(false);}}
+  public boolean cancelled(){return w.cancelled;}
+  public void attempt(int n){if(w.cancelled)return;w.beat("formats");w.detail="Получение форматов: попытка "+n+" из 6";logWorker(w,"extract attempt "+n);}
+  public void report(int n,double speed,int eta,long bytes,long total,String stage){
+   if(w.cancelled)return;long now=SystemClock.elapsedRealtime();w.beat("transfer");
+   w.stats.sample("Звук".equals(stage)?1:0,bytes,total,speed,eta,now);checkpoint(false);
+   DownloadMetrics.Snapshot m=w.stats.snapshot(now);w.percent=Math.min(99,Math.max(0,m.percent()));w.unknown=m.total<=0;
+   int remaining=m.remaining()>=0&&m.speed>0?(int)Math.min(Integer.MAX_VALUE,m.remaining()/m.speed):-1;
+   w.detail=(m.total>0?w.percent+"% · ":"")+String.format(Locale.US,"%.1f / %s МБ · %.2f МБ/с",m.loaded/1048576.0,m.total>0?String.format(Locale.US,"%.1f",m.total/1048576.0):"?",m.speed/1048576)+(remaining>=0?" · осталось: "+remaining+" с":"");
+  }
   public void merge(String v,String a,String out) throws IOException {
-   update(99,0,-1,0,0,"Объединение");
-   android.media.MediaExtractor ve=new android.media.MediaExtractor(), ae=new android.media.MediaExtractor(); android.media.MediaMuxer mux=null;
-   try {ve.setDataSource(v);ae.setDataSource(a);int vi=track(ve,"video/"), ai=track(ae,"audio/");ve.selectTrack(vi);ae.selectTrack(ai);
-    mux=new android.media.MediaMuxer(out,android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-    int vt=mux.addTrack(ve.getTrackFormat(vi)),at=mux.addTrack(ae.getTrackFormat(ai));mux.start();copyTrack(ve,mux,vt);copyTrack(ae,mux,at);mux.stop();
-   } finally {try {if(mux!=null)mux.release();} finally {ve.release();ae.release();}}
+   w.beat("merge");w.detail="Объединение видео и звука";w.unknown=true;
+   // Serialize muxers and final publication to bound storage and memory load.
+   synchronized(PUBLICATION_LOCK){
+    if(w.cancelled)throw new IOException("Загрузка отменена");
+    android.media.MediaExtractor ve=new android.media.MediaExtractor(),ae=new android.media.MediaExtractor();android.media.MediaMuxer mux=null;
+    try{ve.setDataSource(v);ae.setDataSource(a);int vi=track(ve,"video/"),ai=track(ae,"audio/");ve.selectTrack(vi);ae.selectTrack(ai);
+     long need=new File(v).length()+new File(a).length();if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<need)throw new IOException("Недостаточно места для объединения");
+     mux=new android.media.MediaMuxer(out,android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+     int vt=mux.addTrack(ve.getTrackFormat(vi)),at=mux.addTrack(ae.getTrackFormat(ai));mux.start();copyTrack(ve,mux,vt);copyTrack(ae,mux,at);mux.stop();
+    }finally{try{if(mux!=null)mux.release();}finally{ve.release();ae.release();}}
+   }
   }
   private int track(android.media.MediaExtractor e,String prefix) throws IOException {for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null&&mime.startsWith(prefix))return i;}throw new IOException("Поток не найден: "+prefix);}
-  private void copyTrack(android.media.MediaExtractor e,android.media.MediaMuxer m,int track) throws IOException {java.nio.ByteBuffer buf=java.nio.ByteBuffer.allocateDirect(1024*1024);android.media.MediaCodec.BufferInfo bi=new android.media.MediaCodec.BufferInfo();while(e.getSampleTime()>=0){if(cancelled)throw new IOException("Загрузка отменена");long size=e.getSampleSize();if(size>32L*1024*1024)throw new IOException("Слишком большой медиасэмпл");if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);buf.clear();int n=e.readSampleData(buf,0);if(n<0)break;bi.set(0,n,e.getSampleTime(),(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);m.writeSampleData(track,buf,bi);e.advance();}}
+  private void copyTrack(android.media.MediaExtractor e,android.media.MediaMuxer m,int track) throws IOException {
+   java.nio.ByteBuffer buf=java.nio.ByteBuffer.allocateDirect(1024*1024);android.media.MediaCodec.BufferInfo bi=new android.media.MediaCodec.BufferInfo();
+   while(e.getSampleTime()>=0){if(w.cancelled)throw new IOException("Загрузка отменена");w.beat("merge");long size=e.getSampleSize();if(size>32L*1024*1024)throw new IOException("Слишком большой медиасэмпл");if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);buf.clear();int n=e.readSampleData(buf,0);if(n<0)break;bi.set(0,n,e.getSampleTime(),(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);m.writeSampleData(track,buf,bi);e.advance();}
+  }
  }
- void verifyTracks(File f) throws IOException {
+ private void verifyTracks(File f) throws IOException{
   android.media.MediaExtractor e=new android.media.MediaExtractor();
-  try {e.setDataSource(f.getAbsolutePath()); boolean video=false,audio=false;
+  try{e.setDataSource(f.getAbsolutePath());boolean video=false,audio=false;
    for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null){video|=mime.startsWith("video/");audio|=mime.startsWith("audio/");}}
    if(!video||!audio)throw new IOException("В скачанном файле отсутствует видео или звук");
-  } finally {e.release();}
+  }finally{e.release();}
  }
- private void checkTemporarySpace(File dir,long estimate,long recordedBytes) throws IOException {
-  long available=new StatFs(dir.getAbsolutePath()).getAvailableBytes();
-  long reserve=64L*1024*1024;
-  // Only a conservative floor is enforced; metadata and old checkpoints may be approximate.
-  if(available<reserve)throw new IOException("Мало места во внутренней памяти: требуется минимум 64 МБ свободного места");
-  if(estimate>0&&estimate>recordedBytes&&estimate-recordedBytes>available-reserve)throw new IOException("Недостаточно места для оставшегося объёма загрузки (оценка)");
- }
- private void checkDestinationSpace(File source) throws IOException {
-  if(!folder.isEmpty())return; // SAF provider may not expose reliable free capacity.
-  File destination=android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
-  File root=destination.exists()?destination:android.os.Environment.getExternalStorageDirectory();
+ private void checkDestinationSpace(String folder,File source) throws IOException {
+  if(!folder.isEmpty())return;
+  File destination=Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+  File root=destination.exists()?destination:Environment.getExternalStorageDirectory();
   if(new StatFs(root.getAbsolutePath()).getAvailableBytes()<source.length())throw new IOException("Недостаточно места для сохранения готового файла");
  }
- static File partialDir(Context c,String u,String fmt){ String key=java.util.UUID.nameUUIDFromBytes((Python.getInstance().getModule("downloader").callAttr("normalize",u).toString()+"\n"+fmt).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();return new File(new File(c.getFilesDir(),"partial"),key);}
- void work(String u,String fmt,String videoTitle){String displayName=videoTitle.replaceAll("[\\p{Cntrl}/]", "_").replace((char)92, '_');displayName=displayName.replaceFirst("(?i)(\\.mp4)+$", "");if(displayName.isEmpty())displayName="Видео";if(displayName.length()>100)displayName=displayName.substring(0,100);final String outputName=displayName+".mp4";final long startedAt=SystemClock.elapsedRealtime();final String completedTaskId=taskId;globalRateKiB=QueueControls.rate(QueueStore.prefs(this).getInt("globalRateKiB",0));final int effectiveRate=QueueControls.effectiveRate(globalRateKiB,jobRateKiB);final int retries=QueueControls.retries(QueueStore.prefs(this).getInt("mediaRetries",10));final long estimate=jobEstimate;final DownloadMetrics taskStats=MetricsStore.load(this,completedTaskId);taskStats.start(startedAt);metrics=taskStats;logState(this,"worker start");new Thread(()->{File dir=null;Uri dest=null;boolean published=false;boolean folderFailure=false;try{
- if(cancelled)throw new IOException("Загрузка отменена");try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
- if(cancelled)throw new IOException("Загрузка отменена");dir=partialDir(this,u,fmt);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");checkTemporarySpace(dir,estimate,taskStats.snapshot(SystemClock.elapsedRealtime()).loaded);File f=new File(Python.getInstance().getModule("downloader").callAttr("download",u,fmt,dir.getAbsolutePath(),new Callback(taskStats,completedTaskId),((long)effectiveRate)*1024L,retries,true).toString());
- if(cancelled)throw new IOException("Загрузка отменена");verifyTracks(f);checkDestinationSpace(f);beginPublishing();try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,"video/mp4");cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");cv.put(MediaStore.Downloads.IS_PENDING,1);dest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv):android.provider.DocumentsContract.createDocument(getContentResolver(),android.provider.DocumentsContract.buildDocumentUriUsingTree(Uri.parse(folder),android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(folder))),"video/mp4",outputName);if(dest==null)throw new IOException("Не удалось создать файл");try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);if(folder.isEmpty())getContentResolver().update(dest,cv,null,null);taskStats.stop(SystemClock.elapsedRealtime());HistoryStore.add(this,dest,outputName,f.length(),taskStats.snapshot(SystemClock.elapsedRealtime()).elapsed,u,recordId,taskId,videoId,taskStats.encode(SystemClock.elapsedRealtime()));published=true;resultUri=dest; message="Сохранено: "+outputName; percent=100; detail="100%"; finish(message);
- }catch(Exception e){if(!cancelled&&!folder.isEmpty()&&(publishing||!FolderAccess.available(this,folder)))folderFailure=true;if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}if(!cancelled)errorLog=android.util.Log.getStackTraceString(e);logState(this,"worker exception "+e.getClass().getSimpleName());message=cancelled?"Загрузка отменена":"Ошибка загрузки. Сообщить об ошибке можно в настройках.";if(folderFailure&&!cancelled){QueueStore.block(this,folder);message="Папка недоступна. Выберите новую папку в приложении.";}if(!cancelled)finish(message);}finally{taskStats.stop(SystemClock.elapsedRealtime());if(!published)MetricsStore.save(this,completedTaskId,taskStats,SystemClock.elapsedRealtime(),true);if(dir!=null&&published){File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();dir.delete();}final boolean success=published,blocked=folderFailure&&!cancelled;new Handler(Looper.getMainLooper()).post(()->{try{boolean temporary=searchPause;searchPause=false;
- if(success)QueueStore.complete(this,completedTaskId);else if(!blocked&&!individual&&!temporary)QueueStore.pause(this);
- boolean advance=instance==this&&QueueRunPolicy.advance(success,individual,temporary,blocked,QueueStore.paused(this));logState(this,"worker end success="+success+" advance="+advance);
- if(searches>0&&instance==this){resumeAfterSearch=!QueueStore.paused(this)&&(resumeAfterSearch||advance);active=false;started=false;getSystemService(NotificationManager.class).notify(101,ongoing("Ожидание завершения поиска",0,true));return;}
- QueueStore.Job next=advance?QueueStore.next(this):null;if(next!=null){prepare(next);work(link,format,title);}else{active=false;started=false;stopSelf();}}catch(Exception transitionError){active=false;started=false;QueueStore.pause(this);errorLog=android.util.Log.getStackTraceString(transitionError);message="Ошибка состояния очереди";logState(this,"queue transition failed");stopSelf();}});}}).start();}
-
+ static File partialDir(Context c,String u,String fmt){
+  String key=UUID.nameUUIDFromBytes((Python.getInstance().getModule("downloader").callAttr("normalize",u).toString()+"\n"+fmt).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+  return new File(new File(c.getFilesDir(),"partial"),key);
+ }
+ private void work(Worker w){
+  QueueStore.Job j=w.job;String folder=j.folder;
+  String name=j.title.replaceAll("[\\p{Cntrl}/]","_").replace((char)92,'_').replaceFirst("(?i)(\\.mp4)+$","");
+  if(name.isEmpty())name="Видео";if(name.length()>100)name=name.substring(0,100);final String outputName=name+".mp4";
+  Uri dest=null;boolean published=false,folderFailure=false;
+  try{
+   if(w.cancelled)throw new IOException("Загрузка отменена");
+   try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
+   if(w.cancelled)throw new IOException("Загрузка отменена");
+   if(!w.dir.isDirectory()&&!w.dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");
+   if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<RESERVE)throw new IOException("Мало места во внутренней памяти");
+   File f=new File(Python.getInstance().getModule("downloader").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true).toString());
+   if(w.cancelled)throw new IOException("Загрузка отменена");
+   w.beat("verify");verifyTracks(f);w.beat("publish_wait");w.detail="Ожидание сохранения";
+   synchronized(PUBLICATION_LOCK){
+    if(w.cancelled)throw new IOException("Загрузка отменена");
+    checkDestinationSpace(folder,f);w.beginPublishing();
+    try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
+    ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,"video/mp4");cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");cv.put(MediaStore.Downloads.IS_PENDING,1);
+    dest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv):android.provider.DocumentsContract.createDocument(getContentResolver(),FolderAccess.document(folder),"video/mp4",outputName);
+    if(dest==null)throw new IOException("Не удалось создать файл");
+    try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}
+    if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);}
+    long now=SystemClock.elapsedRealtime();w.stats.stop(now);HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now));
+    published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
+   }
+  }catch(Exception e){
+   if(!w.cancelled&&!folder.isEmpty()&&!FolderAccess.available(this,folder))folderFailure=true;
+   if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
+   if(!w.cancelled){errorLog=android.util.Log.getStackTraceString(e);w.failure=folderFailure?"Папка недоступна":"Ошибка загрузки; повторите задание";finishMessage(w.failure);}
+   logWorker(w,"worker exception "+e.getClass().getSimpleName());
+  }finally{
+   long now=SystemClock.elapsedRealtime();w.stats.stop(now);
+   if(!published)MetricsStore.save(this,j.taskId,w.stats,now,true);
+   if(published)try{QueueStore.deletePartial(w.dir);}catch(Exception e){logWorker(w,"partial cleanup failed");}
+   final boolean success=published,blocked=folderFailure&&!w.cancelled;
+   MAIN.post(()->completeWorker(w,success,blocked));
+  }
+ }
+ private void completeWorker(Worker w,boolean success,boolean folderFailure){
+  try{
+   if(workers.get(w.job.taskId)!=w)return;
+   if(success)QueueStore.complete(this,w.job.taskId);
+   else if(!w.failure.isEmpty())QueueStore.fail(this,w.job.taskId,w.failure);
+   if(folderFailure){QueueStore.block(this,w.job.folder);logWorker(w,"folder blocked");}
+   logWorker(w,"worker end success="+success);
+  }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);QueueStore.pause(this);resumeAfterSearch=false;}
+  finally{
+   workers.release(w.job.taskId,w);refreshActive();
+   DownloadService current=instance;if(current!=null&&!current.stopping)current.pump();
+  }
+ }
  @Override public IBinder onBind(Intent intent){return null;}
 }
