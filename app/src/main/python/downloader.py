@@ -25,24 +25,50 @@ def normalize(url):
 def diagnostic():
     return "yt-dlp " + __version__ + "\n" + traceback.format_exc()
 
-def options():
+def check_cancelled(callback):
+    if callback is not None and callback.cancelled():
+        raise RuntimeError('Загрузка отменена')
+
+
+def cancel_sleep(seconds, callback=None):
+    """Sleep in bounded intervals so a pause cancels retry backoff."""
+    remaining = max(0.0, float(seconds))
+    while remaining > 0:
+        check_cancelled(callback)
+        step = min(0.25, remaining)
+        time.sleep(step)
+        remaining -= step
+    check_cancelled(callback)
+
+
+def options(callback=None):
+    def retry_delay(n):
+        delay = min(30, 2 ** min(n, 5))
+        if callback is None:
+            return delay
+        cancel_sleep(delay, callback)
+        return 0
     return {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
             'retries': 10, 'fragment_retries': 10, 'extractor_retries': 0,
             'continuedl': True, 'nopart': False,
-            'retry_sleep_functions': {'http': lambda n: min(30, 2 ** min(n, 5)), 'fragment': lambda n: min(30, 2 ** min(n, 5))}}
+            'retry_sleep_functions': {'http': retry_delay, 'fragment': retry_delay}}
 
 def extract_one(url, callback=None):
     for attempt in range(6):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
         try:
-            with yt_dlp.YoutubeDL(options()) as y:
-                return y.extract_info(url, download=False)
+            with yt_dlp.YoutubeDL(options(callback)) as y:
+                result = y.extract_info(url, download=False)
         except Exception as e:
+            check_cancelled(callback)
             msg = str(e).lower()
             if attempt == 5 or not any(x in msg for x in ('incompleteread', 'incomplete read', 'timed out', 'timeout', 'connection reset', 'remote end closed', 'temporary failure', 'no address associated', 'name resolution', 'connection aborted', 'connection refused', 'network is unreachable', 'broken pipe', 'unexpected eof')):
                 raise
-            time.sleep((2, 4, 8, 15, 30)[attempt])
+            cancel_sleep((2, 4, 8, 15, 30)[attempt], callback)
+        else:
+            check_cancelled(callback)
+            return result
 
 def clip_movie_id(page, clip_id):
     page = html.unescape(page).replace(r'\"', '"')
@@ -76,11 +102,13 @@ def resolve_ok_clip(url, callback=None):
                     raise ValueError('OK Клип: неожиданный адрес перенаправления')
                 raw = response.read(12*1024*1024+1)
                 if len(raw)>12*1024*1024: raise ValueError('OK Клип: слишком большая страница')
+            check_cancelled(callback)
             movie = clip_movie_id(raw.decode('utf-8', errors='replace'), clip)
             return 'https://ok.ru/video/' + movie
         except OSError as e:
+            check_cancelled(callback)
             if attempt == 5: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
-            time.sleep((2, 4, 8, 15, 30)[attempt])
+            cancel_sleep((2, 4, 8, 15, 30)[attempt], callback)
 
 def extract(url, callback=None):
     original = url
@@ -145,6 +173,7 @@ def _inspect(url, callback=None):
 def _download(url, fmt, directory, callback):
     url = normalize(url)
     info = extract(url, callback)
+    check_cancelled(callback)
     if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
     video,audio=json.loads(fmt)
     def fetch(fid, stage, template):
@@ -164,7 +193,7 @@ def _download(url, fmt, directory, callback):
             if callback.cancelled():
                 raise RuntimeError('Загрузка отменена')
             try:
-                with yt_dlp.YoutubeDL({**options(),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+                with yt_dlp.YoutubeDL({**options(callback),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
                     result=y.process_ie_result(copy.deepcopy(info), download=True)
                     if callback.cancelled():
                         raise RuntimeError('Загрузка отменена')
@@ -178,10 +207,7 @@ def _download(url, fmt, directory, callback):
                 if attempt == 2 or permanent or not transient:
                     raise RuntimeError('CDN (из списка форматов): '+host+'; '+str(e)) from e
                 # Short polling keeps cancellation responsive during backoff.
-                for _ in range((8, 20)[attempt]):
-                    if callback.cancelled():
-                        raise RuntimeError('Загрузка отменена') from e
-                    time.sleep(0.25)
+                cancel_sleep((2, 5)[attempt], callback)
     v=fetch(video,0,'video.%(ext)s')
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
