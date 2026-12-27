@@ -1,6 +1,10 @@
 """VL-004: deterministic live-rate and native downloader integration checks."""
 import sys
 import unittest
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from yt_dlp import YoutubeDL
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"app"/"src"/"main"/"python"))
@@ -89,3 +93,39 @@ class LiveRateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             with native_rate_scope(l): raise ValueError("test")
         self.assertIs(FileDownloader.slow_down,original)
+
+    def test_native_http_transfer_changes_rate_without_restarting(self):
+        payload=b"x"*(256*1024)
+        requests=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_GET(self):
+                requests.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length",str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        l,c,t=self.make(64*1024)
+        t.change=lambda:setattr(c,"rate",0)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                dest=str(Path(directory)/"media.bin")
+                opts={"quiet":True,"noprogress":True,"buffersize":64*1024,
+                      "noresizebuffer":True,"continuedl":True,"nopart":False}
+                with YoutubeDL(opts) as ydl, native_rate_scope(l):
+                    fd=HttpFD(ydl,opts)
+                    ok,_=fd.download(dest,{"url":f"http://127.0.0.1:{server.server_port}/media",
+                                            "ext":"bin","protocol":"http"})
+                    self.assertTrue(ok)
+                self.assertEqual(Path(dest).read_bytes(),payload)
+                self.assertEqual(requests,["/media"])
+                self.assertGreater(len(t.sleeps),0)
+                self.assertEqual(c.rate,0)
+                self.assertLessEqual(t.now,0.1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
