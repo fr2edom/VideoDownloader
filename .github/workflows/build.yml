@@ -32,10 +32,11 @@ jobs:
       - name: Run queue priority policy tests
         run: |
           mkdir -p "$RUNNER_TEMP/queue-tests"
-          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueuePriorityTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueueRunPolicyTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.DownloadMetricsTest
+          java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueueControlsTest
       - name: Restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -58,8 +59,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='28'" release/APK-INFO.txt
-          grep -F "versionName='1.1.0-alpha02'" release/APK-INFO.txt
+          grep -F "versionCode='29'" release/APK-INFO.txt
+          grep -F "versionName='1.1.0-alpha03'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           cd release
@@ -69,6 +70,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.1.0-alpha02
+          name: VidLode-1.1.0-alpha03
           path: release/
           if-no-files-found: error
