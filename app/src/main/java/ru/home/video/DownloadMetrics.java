@@ -57,7 +57,8 @@ final class DownloadMetrics {
         long size=configured&&total[0]>0&&(!split||total[1]>0)?total[0]+(split?total[1]:0):0;
         long bytes=loaded[0]+(split?loaded[1]:0);
         long[] samples=new long[graph.size()];int i=0;for(long x:graph)samples[i++]=x;
-        return new Snapshot(bytes,size,observed,elapsed+(running?Math.max(0,now-started):0),speed,peak,retries,eta,samples);
+        double current=running&&lastSample>=0&&now-lastSample<=5000?speed:0;
+        return new Snapshot(bytes,size,observed,elapsed+(running?Math.max(0,now-started):0),current,peak,retries,current>0?eta:-1,samples);
     }
     synchronized String encode(long now){
         Snapshot s=snapshot(now);
