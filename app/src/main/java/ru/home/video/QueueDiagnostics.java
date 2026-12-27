@@ -26,7 +26,12 @@ final class QueueDiagnostics {
             Log.w("VidLodeQueue", "Diagnostic write failed", e);
         }
     }
-    static synchronized void export(Context context, OutputStream output) throws IOException {
+    static void export(Context context, OutputStream output) throws IOException {
+        byte[] snapshot = snapshot(context);
+        output.write(snapshot);
+    }
+    private static synchronized byte[] snapshot(Context context) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
         for (String name : new String[]{NAME + ".previous", NAME}) {
             File file = new File(context.getFilesDir(), name);
             if (!file.isFile()) continue;
@@ -36,5 +41,6 @@ final class QueueDiagnostics {
                 while ((n = input.read(buffer)) != -1) output.write(buffer, 0, n);
             }
         }
+        return output.toByteArray();
     }
 }
