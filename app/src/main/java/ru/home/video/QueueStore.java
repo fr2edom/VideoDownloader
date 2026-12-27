@@ -17,7 +17,9 @@ final class QueueStore {
  static synchronized void recover(Context c,String old,String replacement){ArrayList<Job>a=jobs(c);try{JSONArray j=new JSONArray();for(Job x:a){if(x.folder.equals(old))x.folder=replacement;j.put(x.json());}if(!prefs(c).edit().putString("jobs",j.toString()).putString("folder",replacement).remove("blockedFolder").commit())throw new IllegalStateException("Не удалось сохранить папку");}catch(JSONException e){throw new IllegalStateException(e);}}
  static boolean paused(Context c){return prefs(c).getBoolean("paused",false);}
  static synchronized int index(Context c,Job selected){ArrayList<Job>a=jobs(c);for(int i=0;i<a.size();i++)if(a.get(i).taskId.equals(selected.taskId))return i;return -1;}
- static synchronized void move(Context c,Job selected,int delta){ArrayList<Job>a=jobs(c);int i=index(c,selected),j=i+delta;if(i>=0&&j>=0&&j<a.size()&&!DownloadService.isRunning(a.get(i).taskId)&&!DownloadService.isRunning(a.get(j).taskId)){Collections.swap(a,i,j);save(c,a);}}
+ private static int neighbor(ArrayList<Job> a,int index,int direction){if(index<0||index>=a.size()||DownloadService.isRunning(a.get(index).taskId))return -1;for(int i=index+direction;i>=0&&i<a.size();i+=direction)if(!DownloadService.isRunning(a.get(i).taskId))return i;return -1;}
+ static synchronized boolean canMove(Context c,Job selected,int direction){ArrayList<Job>a=jobs(c);return neighbor(a,index(c,selected),direction)>=0;}
+ static synchronized void move(Context c,Job selected,int delta){ArrayList<Job>a=jobs(c);int i=index(c,selected),j=neighbor(a,i,delta<0?-1:1);if(j>=0){Collections.swap(a,i,j);save(c,a);}}
  static synchronized void complete(Context c,String taskId){ArrayList<Job>a=jobs(c);for(int i=0;i<a.size();i++){if(a.get(i).taskId.equals(taskId)){Job removed=a.remove(i);save(c,a);MetricsStore.remove(c,removed.taskId);if(a.isEmpty())resume(c);return;}}QueueDiagnostics.log(c,"completion ignored: task identity not found");}
  static void pause(Context c){prefs(c).edit().putBoolean("paused",true).commit();}
  static void resume(Context c){prefs(c).edit().putBoolean("paused",false).commit();}
