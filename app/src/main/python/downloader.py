@@ -46,7 +46,7 @@ def notify_retry(callback):
         callback.retry()
 
 
-def options(callback=None):
+def options(callback=None, rate_limit=0, retry_limit=10):
     def retry_delay(n):
         delay = min(30, 2 ** min(n, 5))
         if callback is None:
@@ -54,10 +54,15 @@ def options(callback=None):
         cancel_sleep(delay, callback)
         notify_retry(callback)
         return 0
-    return {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
-            'retries': 10, 'fragment_retries': 10, 'extractor_retries': 0,
+    retry_limit = max(0, min(20, int(retry_limit)))
+    rate_limit = max(0, min(100 * 1024 * 1024, int(rate_limit)))
+    opts = {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
+            'retries': retry_limit, 'fragment_retries': retry_limit, 'extractor_retries': 0,
             'continuedl': True, 'nopart': False,
             'retry_sleep_functions': {'http': retry_delay, 'fragment': retry_delay}}
+    if rate_limit:
+        opts['ratelimit'] = rate_limit
+    return opts
 
 def extract_one(url, callback=None):
     for attempt in range(6):
@@ -194,7 +199,7 @@ def _inspect(url, callback=None):
         raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
     return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':[{'id':f[0],'label':f[1],'size':selected_size(info,f[0])} for f in fs]},ensure_ascii=False)
 
-def _download(url, fmt, directory, callback):
+def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10):
     url = normalize(url)
     info = extract(url, callback)
     check_cancelled(callback)
@@ -219,7 +224,7 @@ def _download(url, fmt, directory, callback):
                 raise RuntimeError('Загрузка отменена')
             try:
                 callback.beginStream(stage)
-                with yt_dlp.YoutubeDL({**options(callback),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
+                with yt_dlp.YoutubeDL({**options(callback,rate_limit,retry_limit),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}) as y:
                     result=y.process_ie_result(copy.deepcopy(info), download=True)
                     if callback.cancelled():
                         raise RuntimeError('Загрузка отменена')
@@ -253,8 +258,8 @@ def inspect(url, callback=None):
     except Exception as e:
         raise RuntimeError(diagnostic()) from e
 
-def download(url, fmt, directory, callback):
+def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10):
     try:
-        return _download(url, fmt, directory, callback)
+        return _download(url, fmt, directory, callback, rate_limit, retry_limit)
     except Exception as e:
         raise RuntimeError(diagnostic()) from e
