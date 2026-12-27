@@ -15,7 +15,7 @@ public class DownloadService extends Service {
  private static final long RESERVE=64L*1024*1024;
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static final ParallelRegistry<Worker> workers=new ParallelRegistry<>();
- private static final Object PUBLICATION_LOCK=new Object();
+ private static final java.util.concurrent.locks.ReentrantLock PUBLICATION_LOCK=new java.util.concurrent.locks.ReentrantLock(true);
  static volatile DownloadService instance;
  static volatile boolean active=false;
  static volatile int searches=0,globalRateKiB=0;
@@ -154,10 +154,13 @@ public class DownloadService extends Service {
   if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);
   logState(this,"service destroyed");super.onDestroy();
  }
+ private void acquirePublication(Worker w,String phase) throws IOException {
+  try{while(!w.cancelled){w.beat(phase);if(PUBLICATION_LOCK.tryLock(1,java.util.concurrent.TimeUnit.SECONDS)){if(w.cancelled){PUBLICATION_LOCK.unlock();break;}return;}}}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Ожидание прервано",e);}throw new IOException("Загрузка отменена");
+ }
  private boolean memoryLow(){
   ActivityManager manager=getSystemService(ActivityManager.class);if(manager==null)return false;
   ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();manager.getMemoryInfo(info);
-  return info.lowMemory;
+  Runtime runtime=Runtime.getRuntime();long headroom=runtime.maxMemory()-(runtime.totalMemory()-runtime.freeMemory());return info.lowMemory||(workers.size()>0&&headroom<32L*1024*1024);
  }
  private long remaining(Worker w){
   DownloadMetrics.Snapshot m=w.stats.snapshot(SystemClock.elapsedRealtime());
@@ -217,15 +220,15 @@ public class DownloadService extends Service {
   public void merge(String v,String a,String out) throws IOException {
    w.beat("merge");w.detail="Объединение видео и звука";w.unknown=true;
    // Serialize muxers and final publication to bound storage and memory load.
-   synchronized(PUBLICATION_LOCK){
-    if(w.cancelled)throw new IOException("Загрузка отменена");
+   acquirePublication(w,"merge_wait");try{
+    w.beat("merge");if(w.cancelled)throw new IOException("Загрузка отменена");
     android.media.MediaExtractor ve=new android.media.MediaExtractor(),ae=new android.media.MediaExtractor();android.media.MediaMuxer mux=null;
     try{ve.setDataSource(v);ae.setDataSource(a);int vi=track(ve,"video/"),ai=track(ae,"audio/");ve.selectTrack(vi);ae.selectTrack(ai);
      long need=new File(v).length()+new File(a).length();if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<need)throw new IOException("Недостаточно места для объединения");
      mux=new android.media.MediaMuxer(out,android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
      int vt=mux.addTrack(ve.getTrackFormat(vi)),at=mux.addTrack(ae.getTrackFormat(ai));mux.start();copyTrack(ve,mux,vt);copyTrack(ae,mux,at);mux.stop();
     }finally{try{if(mux!=null)mux.release();}finally{ve.release();ae.release();}}
-   }
+   }finally{PUBLICATION_LOCK.unlock();}
   }
   private int track(android.media.MediaExtractor e,String prefix) throws IOException {for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null&&mime.startsWith(prefix))return i;}throw new IOException("Поток не найден: "+prefix);}
   private void copyTrack(android.media.MediaExtractor e,android.media.MediaMuxer m,int track) throws IOException {
@@ -264,7 +267,7 @@ public class DownloadService extends Service {
    File f=new File(Python.getInstance().getModule("downloader").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true).toString());
    if(w.cancelled)throw new IOException("Загрузка отменена");
    w.beat("verify");verifyTracks(f);w.beat("publish_wait");w.detail="Ожидание сохранения";
-   synchronized(PUBLICATION_LOCK){
+   acquirePublication(w,"publish_wait");try{
     if(w.cancelled)throw new IOException("Загрузка отменена");
     checkDestinationSpace(folder,f);w.beginPublishing();
     try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
@@ -275,7 +278,7 @@ public class DownloadService extends Service {
     if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);}
     long now=SystemClock.elapsedRealtime();w.stats.stop(now);HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now));
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
-   }
+   }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
    if(!w.cancelled&&!folder.isEmpty()&&!FolderAccess.available(this,folder))folderFailure=true;
    if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
