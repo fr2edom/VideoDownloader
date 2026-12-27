@@ -2,6 +2,7 @@ package ru.home.video;
 import android.app.Activity;
 import android.os.Bundle;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.provider.MediaStore;
 import android.net.Uri;
 import android.widget.*;
