@@ -75,7 +75,7 @@ public class DownloadService extends Service {
   public void retry(){stats.retry();checkpoint(true);}
   public boolean cancelled(){return cancelled;}
   public void attempt(int n){if(cancelled)return;lastActivity=SystemClock.elapsedRealtime();message="Подготовка загрузки";detail="Получение форматов: попытка "+n+" из 6";logState(DownloadService.this,"extract attempt "+n);}
-  public void report(int n,double speed,int eta,long bytes,long total,String stage){if(cancelled)return;stats.sample("Звук".equals(stage)?1:0,bytes,total,speed,eta,SystemClock.elapsedRealtime());checkpoint(false);update(n,speed,eta,bytes,total,stage);}
+  public void report(int n,double speed,int eta,long bytes,long total,String stage){if(cancelled)return;long now=SystemClock.elapsedRealtime();stats.sample("Звук".equals(stage)?1:0,bytes,total,speed,eta,now);checkpoint(false);DownloadMetrics.Snapshot m=stats.snapshot(now);int remainingSeconds=m.remaining()>=0&&m.speed>0?(int)Math.min(Integer.MAX_VALUE,m.remaining()/m.speed):-1;update(Math.max(0,m.percent()),m.speed,remainingSeconds,m.loaded,m.total,stage);}
 
   public void merge(String v,String a,String out) throws IOException {
    update(99,0,-1,0,0,"Объединение");
