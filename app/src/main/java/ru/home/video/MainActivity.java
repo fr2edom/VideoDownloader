@@ -50,7 +50,7 @@ public class MainActivity extends Activity {
  private String searchReason(Exception error){return error instanceof SearchClient.Failure?((SearchClient.Failure)error).reason:"extractor_error";}
  @Override public void onCreate(Bundle b){CrashDiagnostics.install(this);super.onCreate(b); CacheManager.get(this); if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
  buildAddScreen();
- installManager();sync();boolean shortcut=shortcut(getIntent());if(!shortcut&&!DownloadService.engaged()){try{QueueStore.cleanup(this);}catch(Exception e){lastError=android.util.Log.getStackTraceString(e);}if(QueueStore.prefs(this).getBoolean("autoResume",false)&&!QueueStore.paused(this)){DownloadService.requestStart(this);}}receiveShare(getIntent()); }
+ installManager();sync();boolean shortcut=shortcut(getIntent());PartialCleanup.request(this);if(!shortcut&&!DownloadService.engaged()){if(QueueStore.prefs(this).getBoolean("autoResume",false)&&!QueueStore.paused(this)&&!QueueStore.jobs(this).isEmpty()){DownloadService.requestStart(this);}}receiveShare(getIntent()); }
  ScrollView addScreen; LinearLayout result; Button erase; boolean adding=false; volatile int searchGeneration=0; volatile int cancelledGeneration=-1;
  android.graphics.drawable.GradientDrawable rounded(int color){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(12));return d;}
  void buildAddScreen(){

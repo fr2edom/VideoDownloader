@@ -147,7 +147,7 @@ public class DownloadService extends Service {
   if(workers.size()>0)return;
   launchPending=true;refreshActive();
   try{context.startForegroundService(new Intent(context,DownloadService.class).setAction("start"));}
-  catch(Exception e){launchPending=false;refreshActive();QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);}
+  catch(Exception e){launchPending=false;refreshActive();QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);PartialCleanup.request(context);}
  }
  static void settingsChanged(Context c){if(instance!=null&&!instance.stopping)instance.pump();}
  // Preserve the existing search gate; all current transfers drain before inspection.
@@ -162,6 +162,7 @@ public class DownloadService extends Service {
   boolean resume=resumeAfterSearch;resumeAfterSearch=false;
   if(resume&&!QueueStore.paused(context)&&!QueueStore.blocked(context))requestStart(context);
   else if(instance!=null)instance.pump();
+  PartialCleanup.request(context);
  }
  private final Runnable watchdog=new Runnable(){public void run(){
   long now=SystemClock.elapsedRealtime();
@@ -250,7 +251,7 @@ public class DownloadService extends Service {
   for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("service_destroy");
   if(instance==this){instance=null;launchPending=false;refreshActive();}
   if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);
-  logState(this,"service destroyed session="+session+" reason="+stopCause);QueueDiagnostics.closeSession(this,session);super.onDestroy();
+  logState(this,"service destroyed session="+session+" reason="+stopCause);QueueDiagnostics.closeSession(this,session);PartialCleanup.request(this);super.onDestroy();
  }
  private void acquirePublication(Worker w,String phase) throws IOException {
   try{while(!w.cancelled){w.beat(phase);if(PUBLICATION_LOCK.tryLock(1,java.util.concurrent.TimeUnit.SECONDS)){if(w.cancelled){PUBLICATION_LOCK.unlock();break;}return;}}}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Ожидание прервано",e);}throw new IOException("Загрузка отменена");
@@ -476,6 +477,7 @@ public class DownloadService extends Service {
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);QueueStore.pause(this);resumeAfterSearch=false;}
   finally{
    workers.release(w.job.taskId,w);refreshActive();
+   PartialCleanup.request(this);
    DownloadService current=instance;if(current!=null&&!current.stopping)current.pump();
   }
  }
