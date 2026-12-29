@@ -6,6 +6,7 @@ from urllib.parse import urlparse, urlunparse
 import yt_dlp
 from contextlib import nullcontext
 from live_rate import LiveRate, native_rate_scope
+from recovery import classify
 
 def validate(url):
     p = urlparse(url)
@@ -271,4 +272,8 @@ def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_r
     try:
         return _download(url, fmt, directory, callback, rate_limit, retry_limit, live_rate)
     except Exception as e:
+        # Report only a bounded category, before diagnostic() adds source lines.
+        failure = getattr(callback, "failureKind", None)
+        if failure is not None:
+            failure(classify(e))
         raise RuntimeError(diagnostic()) from e

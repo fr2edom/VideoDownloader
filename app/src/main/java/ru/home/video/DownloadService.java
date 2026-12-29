@@ -4,6 +4,9 @@ import android.app.*;
 import android.content.*;
 import android.os.*;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.provider.MediaStore;
 import com.chaquo.python.Python;
 import java.io.*;
@@ -26,6 +29,28 @@ public class DownloadService extends Service {
  private PowerManager.WakeLock lock;
  private boolean stopping=false;
  private long lastNotification=0;
+ private String session="",stopCause="system_destroy",waitingReason="";
+ private ConnectivityManager connectivity;
+ private boolean networkRegistered=false,foregroundReady=false;
+ private volatile boolean networkReady=true;
+ private Network lastNetwork;
+ private final Runnable retryWake=()->pump();
+ private final ConnectivityManager.NetworkCallback networkCallback=new ConnectivityManager.NetworkCallback(){
+  @Override public void onAvailable(Network n){
+   if(stopping||!foregroundReady)return;
+   // Android delivers capabilities after availability. Retain the previous
+   // readiness until they arrive; don't tear down a working transfer on handover.
+   if(!Objects.equals(lastNetwork,n))logState(DownloadService.this,"default network changed session="+session);
+   lastNetwork=n;
+  }
+  @Override public void onLost(Network n){
+   if(stopping||!foregroundReady||!Objects.equals(n,lastNetwork))return;
+   lastNetwork=null;setNetworkReady(false);
+  }
+  @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){
+   if(!stopping&&foregroundReady&&Objects.equals(n,lastNetwork))setNetworkReady(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+  }
+ };
 
  // Scheduler and queue mutations belong to the main looper. Workers own
  // their own cancellation, media state and metrics; no global task identity.
@@ -39,14 +64,18 @@ public class DownloadService extends Service {
   volatile int rateKiB,percent=0;
   volatile boolean cancelled=false,publishing=false,unknown=true;
   volatile long lastActivity=SystemClock.elapsedRealtime();
-  volatile String phase="formats",detail="Подготовка загрузки",failure="";
+  volatile String phase="formats",detail="Подготовка загрузки",failure="",stopReason="",recoveryKind="",failureKind="unknown";
   Worker(DownloadService service,QueueStore.Job j,File dir,int retries,long serial){
    owner=service;job=j;this.dir=dir;this.retries=retries;this.serial=serial;
    rateKiB=j.rateKiB;stats=MetricsStore.load(service,j.taskId);
   }
   synchronized boolean cancel(String reason){
    if(publishing||cancelled)return false;
-   cancelled=true;detail="Приостановка…";if(!reason.isEmpty())failure=reason;return true;
+   stopReason=reason;detail="Приостановка…";cancelled=true;return true;
+  }
+  synchronized boolean cancelForRecovery(String kind){
+   if(publishing||cancelled)return false;
+   recoveryKind=kind;stopReason=kind;detail="Остановка перед восстановлением";cancelled=true;return true;
   }
   synchronized void beginPublishing() throws IOException {
    if(cancelled)throw new IOException("Загрузка отменена");
@@ -58,6 +87,15 @@ public class DownloadService extends Service {
  static Worker worker(String id){return workers.get(id);}
  static boolean isRunning(String id){return workers.get(id)!=null;}
  static int runningCount(){return workers.size();}
+ static String waitingReason(){DownloadService s=instance;return s==null||s.stopping?"":s.waitingReason;}
+ static boolean waitingRecovery(){return !waitingReason().isEmpty();}
+ static boolean engaged(){return active||waitingRecovery();}
+ static String queuedState(QueueStore.Job j,boolean paused){
+  if(j.held||paused)return "Приостановлено";
+  if("Ожидание сети".equals(waitingReason()))return "Ожидание сети";
+  if(RecoveryPolicy.remaining(j.retryAt,System.currentTimeMillis())>0)return "Повторная попытка "+j.recoveryAttempts+" запланирована";
+  return "Ожидает";
+ }
  static int slots(Context c){return ParallelPolicy.slots(QueueStore.prefs(c).getInt("parallelSlots",1));}
  static boolean setTaskRate(String id,int rate){Worker w=worker(id);if(w==null)return false;w.rateKiB=rate;return true;}
  static DownloadMetrics.Snapshot statsFor(Context context,QueueStore.Job job){
@@ -67,17 +105,21 @@ public class DownloadService extends Service {
  static double aggregateSpeed(){double n=0;long now=SystemClock.elapsedRealtime();for(Worker w:workers.snapshot())if(!w.cancelled&&!w.publishing)n+=w.stats.snapshot(now).speed;return n;}
  static boolean anyPublishing(){for(Worker w:workers.snapshot())if(w.publishing)return true;return false;}
  static void logState(Context context,String event){QueueDiagnostics.log(context,event+" running="+workers.size()+" searches="+searches+" paused="+QueueStore.paused(context));}
- private static void logWorker(Worker w,String event){QueueDiagnostics.log(w.owner,event+" worker="+w.serial+" phase="+w.phase+" cancelled="+w.cancelled+" publishing="+w.publishing+" running="+workers.size());}
+ private static void logWorker(Worker w,String event){QueueDiagnostics.log(w.owner,event+" session="+w.owner.session+" worker="+w.serial+" phase="+w.phase+" cancelled="+w.cancelled+" publishing="+w.publishing+" stop="+w.stopReason+" category="+w.failureKind+" recovery="+w.recoveryKind+" running="+workers.size());}
  private static void refreshActive(){active=launchPending||workers.size()>0;generation++;}
  static void requestPause(Context context){
   QueueStore.pause(context);resumeAfterSearch=false;
-  for(Worker w:workers.snapshot())if(w.cancel(""))logWorker(w,"global pause worker");
+  for(Worker w:workers.snapshot())if(w.cancel("manual_global"))logWorker(w,"global pause worker");
   logState(context,"global pause");
+  DownloadService service=instance;if(service!=null)MAIN.post(service::pump);
  }
  static boolean pauseTask(Context c,String id){
-  Worker w=worker(id);if(w==null||w.publishing||w.cancelled)return false;
-  QueueStore.hold(c,w.job,true);
-  boolean ok=w.cancel("");if(ok)logWorker(w,"individual pause");return ok;
+  Worker w=worker(id);if(w==null||w.publishing)return false;
+  synchronized(w){
+   if(w.publishing||(w.cancelled&&w.recoveryKind.isEmpty()))return false;
+   QueueStore.hold(c,w.job,true);
+   boolean ok=w.cancel("manual_task")||w.cancelled;if(ok)logWorker(w,"individual pause");return ok;
+  }
  }
  static void requestStart(Context context){
   if(QueueStore.paused(context)||QueueStore.blocked(context))return;
@@ -95,7 +137,8 @@ public class DownloadService extends Service {
  // Preserve the existing search gate; all current transfers drain before inspection.
  static void beginSearch(){
   searches++;
-  if(active){resumeAfterSearch=true;for(Worker w:workers.snapshot())if(w.cancel(""))logWorker(w,"search pause");}
+  if(engaged()){resumeAfterSearch=true;for(Worker w:workers.snapshot())if(w.cancel("search"))logWorker(w,"search pause");}
+  if(instance!=null)instance.pump();
  }
  static void endSearch(Context context){
   if(searches>0)searches--;
@@ -109,18 +152,17 @@ public class DownloadService extends Service {
   for(Worker w:workers.snapshot()){
    if(w.owner!=DownloadService.this)continue;
    if(QueueRunPolicy.stalled(true,w.cancelled,w.publishing,now-w.lastActivity)){
-    String reason="Нет активности более 120 секунд ("+w.phase+")";
-    try{QueueStore.fail(DownloadService.this,w.job.taskId,reason);if(w.cancel(reason))logWorker(w,"watchdog: no progress for 120s idleMs="+(now-w.lastActivity));}
+    try{if(w.cancelForRecovery("watchdog"))logWorker(w,"watchdog: no progress for 120s idleMs="+(now-w.lastActivity));}
     catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(DownloadService.this);}
    }
   }
-  notification();if(!stopping)monitor.postDelayed(this,1000);
+  notification();if(!stopping&&workers.size()>0)monitor.postDelayed(this,1000);
  }};
  private final Handler monitor=new Handler(Looper.getMainLooper());
  @Override public void onCreate(){
   super.onCreate();instance=this;
   getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Загрузки",NotificationManager.IMPORTANCE_LOW));
-  monitor.postDelayed(watchdog,1000);logState(this,"service created");
+  session=QueueDiagnostics.openSession(this);logState(this,"service created session="+session);
  }
  private Notification.Builder builder(String message){
   return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("VidLode").setContentText(message)
@@ -133,26 +175,66 @@ public class DownloadService extends Service {
  private void notification(){
   if(stopping||instance!=this)return;
   long now=SystemClock.elapsedRealtime();if(now-lastNotification<1000)return;lastNotification=now;
-  String s=searches>0?"Ожидание поиска":QueueStore.paused(this)?"Приостановка очереди":"Загрузок: "+workers.size()+" / "+slots(this)+" · "+String.format(Locale.US,"%.2f МБ/с",aggregateSpeed()/1048576);
+  String s=searches>0?"Ожидание поиска":QueueStore.paused(this)?"Приостановка очереди":!waitingReason.isEmpty()?waitingReason:"Загрузок: "+workers.size()+" / "+slots(this)+" · "+String.format(Locale.US,"%.2f МБ/с",aggregateSpeed()/1048576);
   getSystemService(NotificationManager.class).notify(101,ongoing(s));
  }
  private void finishMessage(String message){if(instance==this)getSystemService(NotificationManager.class).notify(102,builder(message).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
  @Override public int onStartCommand(Intent intent,int flags,int id){
-  stopping=false;
-  if(intent!=null&&"cancel".equals(intent.getAction())){requestPause(this);pump();return START_NOT_STICKY;}
+  stopping=false;stopCause="system_destroy";
+  if(intent!=null&&"cancel".equals(intent.getAction())){requestPause(this);if(foregroundReady)pump();else{stopCause="manual_pause";stopping=true;stopSelf();}return START_NOT_STICKY;}
   startForeground(101,ongoing("Подготовка загрузок"));
-  launchPending=false;refreshActive();globalRateKiB=QueueControls.rate(QueueStore.prefs(this).getInt("globalRateKiB",0));
-  if(lock==null){PowerManager pm=getSystemService(PowerManager.class);lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VidLode:download");lock.acquire(6*60*60*1000L);}
+  foregroundReady=true;launchPending=false;refreshActive();globalRateKiB=QueueControls.rate(QueueStore.prefs(this).getInt("globalRateKiB",0));
+  if(!networkRegistered){
+   connectivity=getSystemService(ConnectivityManager.class);
+   try{if(connectivity!=null){connectivity.registerDefaultNetworkCallback(networkCallback,monitor);networkRegistered=true;readNetwork();}}
+   catch(RuntimeException e){networkReady=true;logState(this,"network monitor unavailable");}
+  }
   pump();return START_NOT_STICKY;
  }
- private void stopIdle(){if(workers.size()==0&&!launchPending){stopping=true;stopSelf();}}
- @Override public void onTimeout(int startId,int fgsType){requestPause(this);logState(this,"foreground service timeout");stopping=true;stopSelf();}
+ private void readNetwork(){
+  if(connectivity==null)return;
+  try{
+   Network n=connectivity.getActiveNetwork();
+   NetworkCapabilities caps=n==null?null:connectivity.getNetworkCapabilities(n);
+   boolean ready=caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+   if(ready!=networkReady||!Objects.equals(n,lastNetwork)){
+    networkReady=ready;lastNetwork=n;logState(this,"network "+(ready?"available":"unavailable")+" session="+session);
+   }
+  }catch(RuntimeException e){networkReady=true;}
+ }
+ private void setNetworkReady(boolean ready){
+  if(networkReady!=ready){
+   networkReady=ready;logState(this,"network "+(ready?"available":"unavailable")+" session="+session);
+  }
+  pump();
+ }
+ private void updatePower(){
+  if(workers.size()>0){
+   if(lock==null){PowerManager pm=getSystemService(PowerManager.class);lock=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"VidLode:download");}
+   if(!lock.isHeld())lock.acquire(6*60*60*1000L);
+   if(!monitor.hasCallbacks(watchdog))monitor.postDelayed(watchdog,1000);
+  }else{
+   if(lock!=null&&lock.isHeld())lock.release();
+   monitor.removeCallbacks(watchdog);
+  }
+ }
+ private void waitState(String reason){
+  if(!reason.equals(waitingReason)){waitingReason=reason;generation++;lastNotification=0;logState(this,"scheduler wait="+(reason.isEmpty()?"none":reason)+" session="+session);}
+ }
+ private void stopIdle(){
+  if(workers.size()==0&&!launchPending){
+   stopCause=QueueStore.paused(this)?"manual_pause":QueueStore.blocked(this)?"folder_blocked":"queue_idle";
+   stopping=true;stopSelf();
+  }
+ }
+ @Override public void onTimeout(int startId,int fgsType){requestPause(this);stopCause="foreground_timeout";logState(this,"foreground service timeout");stopping=true;stopSelf();}
  @Override public void onDestroy(){
-  stopping=true;monitor.removeCallbacks(watchdog);
-  for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("");
+  stopping=true;monitor.removeCallbacks(watchdog);monitor.removeCallbacks(retryWake);
+  if(networkRegistered){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkRegistered=false;}
+  for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("service_destroy");
   if(instance==this){instance=null;launchPending=false;refreshActive();}
   if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);
-  logState(this,"service destroyed");super.onDestroy();
+  logState(this,"service destroyed session="+session+" reason="+stopCause);QueueDiagnostics.closeSession(this,session);super.onDestroy();
  }
  private void acquirePublication(Worker w,String phase) throws IOException {
   try{while(!w.cancelled){w.beat(phase);if(PUBLICATION_LOCK.tryLock(1,java.util.concurrent.TimeUnit.SECONDS)){if(w.cancelled){PUBLICATION_LOCK.unlock();break;}return;}}}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Ожидание прервано",e);}throw new IOException("Загрузка отменена");
@@ -173,9 +255,12 @@ public class DownloadService extends Service {
   return ParallelPolicy.enoughSpace(available,RESERVE,reserved,ParallelPolicy.remaining(j.estimatedBytes,loaded));
  }
  private void pump(){
-  if(instance!=this||stopping)return;
+  if(instance!=this||stopping||!foregroundReady)return;
   try{
-   if(searches==0&&!QueueStore.paused(this)&&!QueueStore.blocked(this)){
+   monitor.removeCallbacks(retryWake);
+   if(!networkReady)for(Worker w:workers.snapshot())if(w.owner==this&&RecoveryPolicy.networkPhase(w.phase)&&w.cancelForRecovery("network"))logWorker(w,"network pause");
+   boolean allow=searches==0&&!QueueStore.paused(this)&&!QueueStore.blocked(this);
+   if(allow&&networkReady){
     Set<String> excluded=workers.ids();
     while(workers.size()<slots(this)){
      if(!ParallelPolicy.canStart(slots(this),workers.size(),memoryLow())){logState(this,"admission deferred: low memory");break;}
@@ -188,13 +273,26 @@ public class DownloadService extends Service {
      if(!spaceFor(j)){QueueStore.fail(this,j.taskId,"Недостаточно свободного места (оценка)");logState(this,"admission rejected: storage");continue;}
      Worker w=new Worker(this,j,dir,QueueControls.retries(QueueStore.prefs(this).getInt("mediaRetries",10)),++generation);
      if(!workers.reserve(j.taskId,dir.getAbsolutePath(),w))continue;
-     refreshActive();w.stats.start(SystemClock.elapsedRealtime());logWorker(w,"worker start priority="+j.priority);
-     try{new Thread(()->work(w),"VidLode-"+w.serial).start();}
-     catch(RuntimeException e){w.stats.stop(SystemClock.elapsedRealtime());workers.release(j.taskId,w);refreshActive();QueueStore.fail(this,j.taskId,"Не удалось запустить поток");}
+     refreshActive();w.stats.start(SystemClock.elapsedRealtime());logWorker(w,"worker start priority="+j.priority+" recoveryAttempt="+j.recoveryAttempts);
+     try{updatePower();new Thread(()->work(w),"VidLode-"+w.serial).start();}
+     catch(RuntimeException e){w.stats.stop(SystemClock.elapsedRealtime());workers.release(j.taskId,w);refreshActive();logWorker(w,"worker start failed");QueueStore.fail(this,j.taskId,"Не удалось запустить поток");}
     }
    }
-   if(workers.size()==0&&searches==0)stopIdle();
-   else if(workers.size()==0&&searches>0&&!resumeAfterSearch)stopIdle();
+   Set<String> excluded=workers.ids();long delay=Long.MAX_VALUE;String reason="";
+   if(allow&&QueueStore.hasRunnable(this,excluded)){
+    if(!networkReady)reason="Ожидание сети";
+    else if(workers.size()<slots(this)){
+     delay=QueueStore.nextRetryDelay(this,excluded,System.currentTimeMillis());
+     if(workers.size()==0){
+      if(delay==Long.MAX_VALUE){reason="Ожидание ресурсов";delay=30_000;}
+      else reason="Ожидание повторной попытки";
+     }
+    }
+   }
+   if(!networkReady&&workers.size()>0&&allow)reason="Ожидание сети";
+   waitState(reason);updatePower();
+   if(delay!=Long.MAX_VALUE)monitor.postDelayed(retryWake,Math.max(1,delay));
+   if(workers.size()==0&&reason.isEmpty()&&(searches==0||!resumeAfterSearch))stopIdle();
    notification();
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(this);if(workers.size()==0)stopIdle();}
  }
@@ -206,6 +304,7 @@ public class DownloadService extends Service {
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
   public void retry(){w.stats.retry();w.beat("retry");checkpoint(true);}
+  public void failureKind(String kind){if(w.cancelled)w.failureKind="cancelled";else if("transient".equals(kind)||"permanent".equals(kind))w.failureKind=kind;}
   public long rateBytes(){return w.rateBytes();}
   public void rateHeartbeat(){if(!w.cancelled){w.beat("rate_wait");checkpoint(false);}}
   public boolean cancelled(){return w.cancelled;}
@@ -282,8 +381,12 @@ public class DownloadService extends Service {
   }catch(Exception e){
    if(!w.cancelled&&!folder.isEmpty()&&!FolderAccess.available(this,folder))folderFailure=true;
    if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
-   if(!w.cancelled){errorLog=android.util.Log.getStackTraceString(e);w.failure=folderFailure?"Папка недоступна":"Ошибка загрузки; повторите задание";finishMessage(w.failure);}
-   logWorker(w,"worker exception "+e.getClass().getSimpleName());
+   if(!w.cancelled){
+    errorLog=android.util.Log.getStackTraceString(e);
+    if(!folderFailure&&RecoveryPolicy.networkPhase(w.phase)&&"transient".equals(w.failureKind))w.recoveryKind=networkReady?"transient":"network";
+    else{w.failure=folderFailure?"Папка недоступна":"permanent".equals(w.failureKind)?"Загрузка недоступна или отклонена сервером":"Ошибка загрузки; повторите задание";finishMessage(w.failure);}
+   }
+   logWorker(w,(w.cancelled?"worker cancelled ":"worker exception ")+e.getClass().getSimpleName());
   }finally{
    long now=SystemClock.elapsedRealtime();w.stats.stop(now);
    if(!published)MetricsStore.save(this,j.taskId,w.stats,now,true);
@@ -297,6 +400,19 @@ public class DownloadService extends Service {
    if(workers.get(w.job.taskId)!=w)return;
    if(success)QueueStore.complete(this,w.job.taskId);
    else if(!w.failure.isEmpty())QueueStore.fail(this,w.job.taskId,w.failure);
+   else if(!w.recoveryKind.isEmpty()){
+    if("network".equals(w.recoveryKind))logWorker(w,"queued for network recovery");
+    else if(!QueueStore.paused(this)){
+     int attempt=QueueStore.defer(this,w.job.taskId,w.retries,System.currentTimeMillis());
+     if(attempt>0){
+      w.stats.retry();MetricsStore.save(this,w.job.taskId,w.stats,SystemClock.elapsedRealtime(),true);
+      logWorker(w,"recovery scheduled attempt="+attempt);
+     }else if(attempt==0){
+      String reason="watchdog".equals(w.recoveryKind)?"Нет активности; лимит восстановления исчерпан":"Временная ошибка; лимит восстановления исчерпан";
+      QueueStore.fail(this,w.job.taskId,reason);finishMessage(reason);logWorker(w,"recovery exhausted");
+     }
+    }
+   }
    if(folderFailure){QueueStore.block(this,w.job.folder);logWorker(w,"folder blocked");}
    logWorker(w,"worker end success="+success);
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);QueueStore.pause(this);resumeAfterSearch=false;}

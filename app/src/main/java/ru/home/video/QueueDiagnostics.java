@@ -9,6 +9,19 @@ import java.nio.charset.StandardCharsets;
 final class QueueDiagnostics {
     private static final long LIMIT = 65536;
     private static final String NAME = "queue_diagnostics.txt";
+    private static final String PROCESS = java.util.UUID.randomUUID().toString();
+    private static final String OPEN = "openDiagnosticSession";
+    static synchronized String openSession(Context context) {
+        String previous=QueueStore.prefs(context).getString(OPEN,"");
+        if(!previous.isEmpty())log(context,"previous service session not closed: "+previous+" (cause unknown)");
+        String now=java.util.UUID.randomUUID().toString();
+        if(!QueueStore.prefs(context).edit().putString(OPEN,now).commit())log(context,"session marker save failed");
+        return now;
+    }
+    static synchronized void closeSession(Context context,String session) {
+        if(session.equals(QueueStore.prefs(context).getString(OPEN,""))
+                &&!QueueStore.prefs(context).edit().remove(OPEN).commit())log(context,"session marker clear failed");
+    }
     private QueueDiagnostics() {}
     static synchronized void log(Context context, String event) {
         Log.i("VidLodeQueue", event);
@@ -20,7 +33,7 @@ final class QueueDiagnostics {
                 if (!file.renameTo(previous)) return;
             }
             try (FileOutputStream stream = new FileOutputStream(file, true)) {
-                stream.write((System.currentTimeMillis() + " " + event + "\n").getBytes(StandardCharsets.UTF_8));
+                stream.write((System.currentTimeMillis() + " process="+PROCESS+" " + event + "\n").getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException | SecurityException e) {
             Log.w("VidLodeQueue", "Diagnostic write failed", e);
