@@ -32,7 +32,7 @@ jobs:
       - name: Run queue priority policy tests
         run: |
           mkdir -p "$RUNNER_TEMP/queue-tests"
-          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java app/src/main/java/ru/home/video/ParallelPolicy.java app/src/main/java/ru/home/video/ParallelRegistry.java tests/java/ParallelPolicyTest.java tests/java/ParallelRegistryTest.java app/src/main/java/ru/home/video/RecoveryPolicy.java tests/java/RecoveryPolicyTest.java tests/java/ParallelReductionTest.java
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java app/src/main/java/ru/home/video/ParallelPolicy.java app/src/main/java/ru/home/video/ParallelRegistry.java tests/java/ParallelPolicyTest.java tests/java/ParallelRegistryTest.java app/src/main/java/ru/home/video/RecoveryPolicy.java tests/java/RecoveryPolicyTest.java tests/java/ParallelReductionTest.java app/src/main/java/ru/home/video/LibraryPolicy.java tests/java/LibraryPolicyTest.java
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueuePriorityTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueueRunPolicyTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.DownloadMetricsTest
@@ -41,6 +41,7 @@ jobs:
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.ParallelRegistryTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.RecoveryPolicyTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.ParallelReductionTest
+          java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.LibraryPolicyTest
       - name: Restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -63,8 +64,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='33'" release/APK-INFO.txt
-          grep -F "versionName='1.1.0-alpha05-fix1'" release/APK-INFO.txt
+          grep -F "versionCode='34'" release/APK-INFO.txt
+          grep -F "versionName='1.2.0-alpha01'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           cd release
@@ -74,6 +75,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.1.0-alpha05-fix1
+          name: VidLode-1.2.0-alpha01
           path: release/
           if-no-files-found: error
