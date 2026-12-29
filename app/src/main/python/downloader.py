@@ -71,7 +71,7 @@ def options(callback=None, rate_limit=0, retry_limit=10):
     rate_limit = max(0, min(100 * 1024 * 1024, int(rate_limit)))
     opts = {'quiet': True, 'noplaylist': True, 'socket_timeout': 30,
             'retries': retry_limit, 'fragment_retries': retry_limit, 'extractor_retries': 0,
-            'continuedl': True, 'nopart': False,
+            'continuedl': True, 'nopart': False, 'cachedir': False,
             'retry_sleep_functions': {'http': retry_delay, 'fragment': retry_delay}}
     if rate_limit:
         opts['ratelimit'] = rate_limit

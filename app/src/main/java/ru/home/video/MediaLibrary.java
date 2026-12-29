@@ -95,6 +95,8 @@ final class MediaLibrary {
   selectedCategory=HistoryStore.prefs(a).getString("libraryCategory",null);
  }
  boolean isVisible(){return visible&&!closed;}
+ long cachedMemoryBytes(){return covers.size();}
+ void clearCachedCovers(){covers.evictAll();failed.clear();if(visible)render(true);}
  void setVisible(boolean value){
   if(closed||visible==value)return;visible=value;
   if(value){
@@ -238,10 +240,18 @@ final class MediaLibrary {
   row.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);row.cover.setImageResource(R.drawable.ui_film);row.cover.setImageTintList(android.content.res.ColorStateList.valueOf(0xff777777));
   if(p==null||p.state!=LibraryPolicy.AVAILABLE||!visible||closed||failed.contains(r.key)||pending.contains(r.key)||pending.size()>=MAX_PENDING_THUMBS)return;
   pending.add(r.key);
+  CacheManager cache=CacheManager.get(a);long token=cache.generation();
+  String cacheKey=r.key+"|"+p.bytes;
   thumbWorker.execute(()->{
-   boolean attempted=visible&&!closed;Bitmap result=attempted?thumbnail(r):null;
+   boolean attempted=visible&&!closed;Bitmap loaded=attempted?cache.load(ManagedCache.MEDIA,cacheKey,token):null;
+   if(loaded==null&&attempted&&cache.generation()==token){
+    loaded=thumbnail(r);
+    if(loaded!=null)cache.save(ManagedCache.MEDIA,cacheKey,loaded,token);
+   }
+   final Bitmap result=loaded;
    a.runOnUiThread(()->{
     pending.remove(r.key);if(closed)return;
+    if(token!=cache.generation()){if(visible)requestVisibleCovers();return;}
     Probe now=probes.get(r.key);
     if(current(r)&&now!=null&&now.state==LibraryPolicy.AVAILABLE&&now.state==p.state&&now.bytes==p.bytes){
      if(result!=null)covers.put(r.key,result);else if(attempted&&visible)failed.add(r.key);
