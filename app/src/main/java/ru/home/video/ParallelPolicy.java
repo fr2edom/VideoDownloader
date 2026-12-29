@@ -10,6 +10,21 @@ final class ParallelPolicy {
   for(int i=0;i<held.length;i++)excluded[i]=held[i]||reserved[i];
   return QueuePriority.next(priority,excluded);
  }
+ // Inputs in persisted queue order. Cancel the lowest-priority, latest
+ // eligible worker first. Draining workers own reservations but no longer
+ // count towards the target set; publication is never preempted.
+ static int reductionVictim(int limit,int[] priorities,boolean[] stopping,boolean[] publishing){
+  if(priorities.length!=stopping.length||priorities.length!=publishing.length)throw new IllegalArgumentException("length");
+  int active=0,victim=-1,worst=QueuePriority.HIGH+1;
+  for(int i=0;i<priorities.length;i++){
+   if(stopping[i])continue;
+   active++;
+   if(publishing[i])continue;
+   int p=QueuePriority.normalize(priorities[i]);
+   if(p<=worst){worst=p;victim=i;}
+  }
+  return active>slots(limit)?victim:-1;
+ }
  static long share(int global,int local,int workers){
   long g=(long)QueueControls.rate(global)*1024, l=(long)QueueControls.rate(local)*1024;
   if(g==0)return l;

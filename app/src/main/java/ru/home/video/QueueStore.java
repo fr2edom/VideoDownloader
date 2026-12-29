@@ -55,7 +55,12 @@ final class QueueStore {
   }
   return delay;
  }
- static synchronized boolean setSlots(Context c,int slots){return prefs(c).edit().putInt("parallelSlots",ParallelPolicy.slots(slots)).commit();}
+ static synchronized boolean setSlots(Context c,int slots){
+  int prior=ParallelPolicy.slots(prefs(c).getInt("parallelSlots",1)),next=ParallelPolicy.slots(slots);
+  if(!prefs(c).edit().putInt("parallelSlots",next).commit())return false;
+  if(prior!=next)QueueDiagnostics.log(c,"parallel slots changed old="+prior+" new="+next);
+  return true;
+ }
  static synchronized void cleanup(Context c){if(DownloadService.active)return;java.io.File root=new java.io.File(c.getFilesDir(),"partial");java.io.File[] dirs=root.listFiles();if(dirs==null)return;java.util.HashSet<String> keep=new java.util.HashSet<>();for(Job j:jobs(c))keep.add(DownloadService.partialDir(c,j.url,j.format).getName());for(java.io.File d:dirs)if(d.isDirectory()&&!java.nio.file.Files.isSymbolicLink(d.toPath())&&d.getName().matches("[0-9a-f]{8}-[0-9a-f]{4}-3[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")&&!keep.contains(d.getName()))try{deletePartial(d);}catch(java.io.IOException e){android.util.Log.w("VideoDownloader","Cleanup failed",e);}}
 
 }

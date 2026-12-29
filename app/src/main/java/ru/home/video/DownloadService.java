@@ -15,6 +15,7 @@ import java.util.*;
 
 public class DownloadService extends Service {
  private static final String CHANNEL="downloads";
+ private static final String SLOT_REDUCTION="slot_reduction";
  private static final long RESERVE=64L*1024*1024;
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static final ParallelRegistry<Worker> workers=new ParallelRegistry<>();
@@ -62,21 +63,24 @@ public class DownloadService extends Service {
   final int retries;
   final long serial;
   volatile int rateKiB,percent=0;
-  volatile boolean cancelled=false,publishing=false,unknown=true;
+  volatile boolean cancelled=false,publishing=false,finishing=false,unknown=true;
   volatile long lastActivity=SystemClock.elapsedRealtime();
   volatile String phase="formats",detail="Подготовка загрузки",failure="",stopReason="",recoveryKind="",failureKind="unknown";
   Worker(DownloadService service,QueueStore.Job j,File dir,int retries,long serial){
    owner=service;job=j;this.dir=dir;this.retries=retries;this.serial=serial;
    rateKiB=j.rateKiB;stats=MetricsStore.load(service,j.taskId);
+   DownloadMetrics.Snapshot saved=stats.snapshot(SystemClock.elapsedRealtime());percent=Math.min(99,Math.max(0,saved.percent()));unknown=saved.total<=0;
   }
   synchronized boolean cancel(String reason){
-   if(publishing||cancelled)return false;
-   stopReason=reason;detail="Приостановка…";cancelled=true;return true;
+   if(publishing||cancelled||finishing)return false;
+   stopReason=reason;detail=SLOT_REDUCTION.equals(reason)?"Переход в ожидание…":"Приостановка…";cancelled=true;return true;
   }
   synchronized boolean cancelForRecovery(String kind){
-   if(publishing||cancelled)return false;
+   if(publishing||cancelled||finishing)return false;
    recoveryKind=kind;stopReason=kind;detail="Остановка перед восстановлением";cancelled=true;return true;
   }
+  boolean slotReduction(){return cancelled&&SLOT_REDUCTION.equals(stopReason);}
+  boolean canPause(){return !publishing&&(!cancelled&&!finishing||cancelled&&(slotReduction()||!recoveryKind.isEmpty()));}
   synchronized void beginPublishing() throws IOException {
    if(cancelled)throw new IOException("Загрузка отменена");
    publishing=true;phase="publish";detail="Сохранение файла";
@@ -87,6 +91,7 @@ public class DownloadService extends Service {
  static Worker worker(String id){return workers.get(id);}
  static boolean isRunning(String id){return workers.get(id)!=null;}
  static int runningCount(){return workers.size();}
+ static int slotDrainCount(){int count=0;for(Worker w:workers.snapshot())if(w.slotReduction())count++;return count;}
  static String waitingReason(){DownloadService s=instance;return s==null||s.stopping?"":s.waitingReason;}
  static boolean waitingRecovery(){return !waitingReason().isEmpty();}
  static boolean engaged(){return active||waitingRecovery();}
@@ -116,7 +121,7 @@ public class DownloadService extends Service {
  static boolean pauseTask(Context c,String id){
   Worker w=worker(id);if(w==null||w.publishing)return false;
   synchronized(w){
-   if(w.publishing||(w.cancelled&&w.recoveryKind.isEmpty()))return false;
+   if(!w.canPause())return false;
    QueueStore.hold(c,w.job,true);
    boolean ok=w.cancel("manual_task")||w.cancelled;if(ok)logWorker(w,"individual pause");return ok;
   }
@@ -175,7 +180,7 @@ public class DownloadService extends Service {
  private void notification(){
   if(stopping||instance!=this)return;
   long now=SystemClock.elapsedRealtime();if(now-lastNotification<1000)return;lastNotification=now;
-  String s=searches>0?"Ожидание поиска":QueueStore.paused(this)?"Приостановка очереди":!waitingReason.isEmpty()?waitingReason:"Загрузок: "+workers.size()+" / "+slots(this)+" · "+String.format(Locale.US,"%.2f МБ/с",aggregateSpeed()/1048576);
+  String s=searches>0?"Ожидание поиска":QueueStore.paused(this)?"Приостановка очереди":!waitingReason.isEmpty()?waitingReason:slotDrainCount()>0?"Освобождаются слоты: "+slotDrainCount():"Загрузок: "+workers.size()+" / "+slots(this)+" · "+String.format(Locale.US,"%.2f МБ/с",aggregateSpeed()/1048576);
   getSystemService(NotificationManager.class).notify(101,ongoing(s));
  }
  private void finishMessage(String message){if(instance==this)getSystemService(NotificationManager.class).notify(102,builder(message).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
@@ -254,11 +259,40 @@ public class DownloadService extends Service {
   long loaded=MetricsStore.load(this,j.taskId).snapshot(SystemClock.elapsedRealtime()).loaded;
   return ParallelPolicy.enoughSpace(available,RESERVE,reserved,ParallelPolicy.remaining(j.estimatedBytes,loaded));
  }
+ // The main looper owns the registry. Re-evaluate after each cancellation:
+ // a worker can cross the publication boundary on its own thread at any time.
+ private void applySlotLimit(int limit){
+  if(workers.size()<=limit)return;
+  ArrayList<Worker> ordered=new ArrayList<>();
+  for(QueueStore.Job j:QueueStore.jobs(this)){
+   Worker w=workers.get(j.taskId);
+   if(w!=null&&w.owner==this&&!ordered.contains(w))ordered.add(w);
+  }
+  // Defensive fallback: never leave an owned worker outside the policy.
+  for(Worker w:workers.snapshot())if(w.owner==this&&!ordered.contains(w))ordered.add(w);
+  int n=ordered.size();int[] priorities=new int[n];
+  for(int i=0;i<n;i++)priorities[i]=ordered.get(i).job.priority;
+  boolean[] draining=new boolean[n],publishing=new boolean[n];
+  for(int attempt=0;attempt<n;attempt++){
+   for(int i=0;i<n;i++){
+    Worker w=ordered.get(i);draining[i]=w.cancelled||w.finishing;publishing[i]=w.publishing;
+   }
+   int victim=ParallelPolicy.reductionVictim(limit,priorities,draining,publishing);
+   if(victim<0)break;
+   Worker w=ordered.get(victim);
+   // cancel() and beginPublishing() synchronize on the same worker.
+   // If publication won the race, the next iteration chooses another victim.
+   if(w.cancel(SLOT_REDUCTION)){
+    generation++;lastNotification=0;logWorker(w,"slot reduction requested limit="+limit);
+   }
+  }
+ }
  private void pump(){
   if(instance!=this||stopping||!foregroundReady)return;
   try{
    monitor.removeCallbacks(retryWake);
    if(!networkReady)for(Worker w:workers.snapshot())if(w.owner==this&&RecoveryPolicy.networkPhase(w.phase)&&w.cancelForRecovery("network"))logWorker(w,"network pause");
+   applySlotLimit(slots(this));
    boolean allow=searches==0&&!QueueStore.paused(this)&&!QueueStore.blocked(this);
    if(allow&&networkReady){
     Set<String> excluded=workers.ids();
@@ -303,7 +337,7 @@ public class DownloadService extends Service {
   public void configure(boolean paired,long video,long audio){w.stats.configure(paired,video,audio);checkpoint(true);}
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
-  public void retry(){w.stats.retry();w.beat("retry");checkpoint(true);}
+  public void retry(){if(w.cancelled)return;w.stats.retry();w.beat("retry");checkpoint(true);}
   public void failureKind(String kind){if(w.cancelled)w.failureKind="cancelled";else if("transient".equals(kind)||"permanent".equals(kind))w.failureKind=kind;}
   public long rateBytes(){return w.rateBytes();}
   public void rateHeartbeat(){if(!w.cancelled){w.beat("rate_wait");checkpoint(false);}}
@@ -379,6 +413,7 @@ public class DownloadService extends Service {
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
    }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
+   w.finishing=true;
    if(!w.cancelled&&!folder.isEmpty()&&!FolderAccess.available(this,folder))folderFailure=true;
    if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
    if(!w.cancelled){
@@ -388,6 +423,7 @@ public class DownloadService extends Service {
    }
    logWorker(w,(w.cancelled?"worker cancelled ":"worker exception ")+e.getClass().getSimpleName());
   }finally{
+   w.finishing=true;
    long now=SystemClock.elapsedRealtime();w.stats.stop(now);
    if(!published)MetricsStore.save(this,j.taskId,w.stats,now,true);
    if(published)try{QueueStore.deletePartial(w.dir);}catch(Exception e){logWorker(w,"partial cleanup failed");}
@@ -413,6 +449,7 @@ public class DownloadService extends Service {
      }
     }
    }
+   if(w.slotReduction()&&!success&&w.failure.isEmpty()&&w.recoveryKind.isEmpty())logWorker(w,"slot reduction returned to queue");
    if(folderFailure){QueueStore.block(this,w.job.folder);logWorker(w,"folder blocked");}
    logWorker(w,"worker end success="+success);
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);QueueStore.pause(this);resumeAfterSearch=false;}
