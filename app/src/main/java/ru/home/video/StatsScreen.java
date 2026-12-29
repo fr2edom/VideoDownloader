@@ -67,8 +67,8 @@ final class StatsScreen {
   String name=record!=null?record.optString("name"):job.title;title(name,b);
   boolean basic=record==null||!record.optString("metrics").isEmpty();
   line("Состояние",record!=null?"Завершено":DownloadService.isRunning(job.taskId)?"Активно":DownloadService.queuedState(job,QueueStore.paused(a)),b);
-  line("Источник",sourceName(record!=null?record.optString("url"):job.url),b);
-  line(record!=null?"Размер готового файла":"Оценочный размер",record!=null?ByteFormat.size(record.optLong("bytes",-1)):job.estimatedBytes>0?ByteFormat.size(job.estimatedBytes):"Нет данных",b);
+  line("Источник",sourceName(record!=null?record.optString("url"):job.url),b);String category;try{category=record!=null?record.optString("category"):HistoryStore.categoryName(a,job.categoryId);}catch(RuntimeException e){category="Нет данных";}line("Категория",category.isEmpty()?"Без категории":category,b);
+  line(record!=null?"Размер готового файла":"Оценочный размер",record!=null?ByteFormat.size(record.optLong("bytes",-1)):ByteFormat.selectionSize(m.total>0?m.total:job.estimatedBytes,m.total<=0||m.total==job.estimatedBytes?job.sizeKind:"estimate"),b);
   line("Получено",basic?ByteFormat.size(m.loaded):"Нет данных",b);
   line("Получено за все попытки (оценка)",basic?ByteFormat.size(m.observed):"Нет данных",b);
   line("Суммарное время рабочих сессий",basic?duration(m.elapsed):known(record.optString("duration")),b);

@@ -6,7 +6,8 @@ from urllib.parse import urlparse, urlunparse
 import yt_dlp
 from contextlib import nullcontext
 from live_rate import LiveRate, native_rate_scope
-from recovery import classify
+from recovery import classify, search_failure
+from size_policy import stream_size_info, combined_size, enrich_direct_sizes
 
 def validate(url):
     p = urlparse(url)
@@ -177,43 +178,57 @@ def formats(info):
             if not audio or not str(f.get('vcodec')).startswith(('avc','h264','hev','hvc')): continue
             a = audio[0]
         key = json.dumps([f['format_id'], a['format_id'] if a else None])
-        size = (f.get('filesize') or f.get('filesize_approx') or 0)
-        if a and size:
-            extra = a.get('filesize') or a.get('filesize_approx') or 0
-            size = size + extra if extra else 0
+        size, kind = combined_size(f, a, info.get('duration'))
         names = {'mobile':'Мобильное','lowest':'Минимальное','low':'Низкое','sd':'SD','hd':'HD','full':'Full HD','quad':'QHD','ultra':'Ultra HD'}
         resolution = (str(f['width'])+' × '+str(f['height'])) if f.get('width') and f.get('height') else str(f['height'])+'p' if f.get('height') else names.get(f['format_id'],f['format_id'])
         label = resolution+' · MP4'+(' · проверка дорожек' if unknown_direct else ' · объединение' if a else '')
-        if size: label += ' · ~' + format_size(size)
+        label += ' · ' + (('≈ ' if kind != 'exact' else '') + format_size(size) if size else 'Размер неизвестен')
         result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
     if is_ok:
         order = {'mobile':1,'lowest':2,'low':3,'sd':4,'hd':5,'full':6,'quad':7,'ultra':8}
         return sorted(result,key=lambda x:(order.get(json.loads(x[0])[0],0),x[2],x[3]),reverse=True)
     return sorted(result,key=lambda x:(x[2],x[3]),reverse=True)
 
+def find_format(info, fid):
+    return next((f for f in info.get('formats', []) if fid and f.get('format_id') == fid), None)
+
+
 def stream_size(info, fid):
-    if not fid: return 0
-    for item in info.get('formats', []):
-        if item.get('format_id') == fid:
-            try: return max(0, int(item.get('filesize') or item.get('filesize_approx') or 0))
-            except (TypeError, ValueError, OverflowError): return 0
-    return 0
+    return stream_size_info(find_format(info, fid), info.get('duration'))[0]
+
+
+def selected_size_info(info, fmt):
+    v, a = json.loads(fmt)
+    video, audio = find_format(info, v), find_format(info, a)
+    if not video or (a and not audio):
+        return 0, 'unknown'
+    return combined_size(video, audio, info.get('duration'))
 
 
 def selected_size(info, fmt):
-    v, a = json.loads(fmt)
-    video, audio = stream_size(info, v), stream_size(info, a)
-    return video + audio if video and (not a or audio) else 0
+    return selected_size_info(info, fmt)[0]
 
 
-def _inspect(url, callback=None):
+def _inspect(url, callback=None, size_probe_limit=6):
     url = normalize(url)
     info = extract(url, callback)
     fs = formats(info)
     if not fs:
         summary = [{k:f.get(k) for k in ('format_id','ext','vcodec','acodec','height','protocol','has_drm')} for f in info.get('formats',[])]
         raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
-    return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':[{'id':f[0],'label':f[1],'size':selected_size(info,f[0])} for f in fs]},ensure_ascii=False)
+    if size_probe_limit:
+        # A package automatically chooses the highest quality; do not spend
+        # extra probe time on its other alternatives.
+        candidates = fs[:1] if size_probe_limit==1 else fs
+        enrich_direct_sizes(info, [fid for f in candidates for fid in json.loads(f[0])],
+                            lambda: bool(callback and callback.cancelled()), limit=min(6, max(0, int(size_probe_limit))))
+        check_cancelled(callback)
+        fs = formats(info)
+    result=[]
+    for f in fs:
+        size, kind = selected_size_info(info, f[0])
+        result.append({'id':f[0],'label':f[1],'size':size,'sizeKind':kind})
+    return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':result},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):
     url = normalize(url)
@@ -275,10 +290,13 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     callback.merge(v,a,out)
     return out
 
-def inspect(url, callback=None):
+def inspect(url, callback=None, size_probe_limit=6):
     try:
-        return _inspect(url, callback)
+        return _inspect(url, callback, size_probe_limit)
     except Exception as e:
+        failure = getattr(callback, 'searchFailure', None)
+        if failure is not None:
+            failure(search_failure(e))
         raise RuntimeError(diagnostic()) from e
 
 def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):

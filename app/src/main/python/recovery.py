@@ -55,3 +55,26 @@ def classify(error):
             or any(code in (408, 429, 500, 502, 503, 504) for code in statuses)):
         return 'transient'
     return 'unknown'
+
+
+def search_failure(error):
+    """Bounded reason for UI/journal, never original URL or error text."""
+    pending, seen, messages = [error], set(), []
+    while pending and len(seen) < 16:
+        item = pending.pop()
+        if not isinstance(item, BaseException) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        messages.append(str(item).lower())
+        pending.extend([item.__cause__ or item.__context__, getattr(item, 'reason', None),
+                        getattr(item, 'cause', None)])
+        exc_info = getattr(item, 'exc_info', None)
+        if isinstance(exc_info, tuple) and len(exc_info) > 1:
+            pending.append(exc_info[1])
+    if any('загрузка отменена' in m or 'поиск отменён' in m for m in messages):
+        return 'cancelled'
+    if any('unsupported url' in m for m in messages):
+        return 'unsupported'
+    if any('нет совместимых форматов' in m for m in messages):
+        return 'no_formats'
+    return classify(error)

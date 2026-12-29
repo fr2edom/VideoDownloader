@@ -421,7 +421,7 @@ public class DownloadService extends Service {
     if(dest==null)throw new IOException("Не удалось создать файл");
     try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}
     if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);}
-    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata);
+    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId);
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
    }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
