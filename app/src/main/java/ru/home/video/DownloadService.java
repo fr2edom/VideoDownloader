@@ -176,7 +176,7 @@ public class DownloadService extends Service {
  }};
  private final Handler monitor=new Handler(Looper.getMainLooper());
  @Override public void onCreate(){
-  super.onCreate();instance=this;
+  CrashDiagnostics.install(this);super.onCreate();instance=this;
   getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"Загрузки",NotificationManager.IMPORTANCE_LOW));
   session=QueueDiagnostics.openSession(this);logState(this,"service created session="+session);
  }

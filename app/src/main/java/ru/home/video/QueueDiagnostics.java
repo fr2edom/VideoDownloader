@@ -54,6 +54,7 @@ final class QueueDiagnostics {
                 while ((n = input.read(buffer)) != -1) output.write(buffer, 0, n);
             }
         }
+        CrashDiagnostics.appendLastCrash(context, output);
         return output.toByteArray();
     }
 }

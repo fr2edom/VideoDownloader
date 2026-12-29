@@ -18,7 +18,7 @@ public class MainActivity extends Activity {
  ArrayList<String> ids=new ArrayList<>(),sizeKinds=new ArrayList<>(); ArrayList<Long> sizes=new ArrayList<>(); String inspected=""; boolean busy=false; String lastError=""; TextView details;
  volatile boolean cancelRequested=false; Button cancel,open,paste; String videoTitle="Видео"; Uri savedUri;
  public class Callback { final int generation; volatile String searchError="unknown"; public void searchFailure(String reason){searchError=SearchDiagnostics.kind(reason);} Callback(int g){generation=g;} public void retry(){} public boolean cancelled(){return cancelledGeneration==generation;} public void attempt(int n){runOnUiThread(()->{if(busy&&generation==searchGeneration&&!cancelled())details.setText("Получение информации: попытка "+n+" из 6");});} }
- @Override public void onCreate(Bundle b){super.onCreate(b); if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
+ @Override public void onCreate(Bundle b){CrashDiagnostics.install(this);super.onCreate(b); if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
  buildAddScreen();
  installManager();sync();boolean shortcut=shortcut(getIntent());if(!shortcut&&!DownloadService.engaged()){try{QueueStore.cleanup(this);}catch(Exception e){lastError=android.util.Log.getStackTraceString(e);}if(QueueStore.prefs(this).getBoolean("autoResume",false)&&!QueueStore.paused(this)){DownloadService.requestStart(this);}}receiveShare(getIntent()); }
  ScrollView addScreen; LinearLayout result; Button erase; boolean adding=false; int searchGeneration=0; volatile int cancelledGeneration=-1;
@@ -160,22 +160,66 @@ public class MainActivity extends Activity {
   d.show();d.getButton(-1).setOnClickListener(v->{try{int rate=Integer.parseInt(input.getText().toString());if(rate<0||rate>102400)throw new NumberFormatException();if(!QueueStore.setRate(this,job.taskId,rate)){Toast.makeText(this,"Задание уже удалено",Toast.LENGTH_SHORT).show();}d.dismiss();signature="";refreshManager();}catch(Exception e){Toast.makeText(this,"Введите 0–102400",Toast.LENGTH_SHORT).show();}});
  }
  void groupSelect(){
-  ArrayList<QueueStore.Job> pending=QueueStore.jobs(this);pending.removeIf(job->DownloadService.isRunning(job.taskId));
-  if(pending.isEmpty()){Toast.makeText(this,"Нет ожидающих заданий",Toast.LENGTH_SHORT).show();return;}
-  String[] names=new String[pending.size()];boolean[] selected=new boolean[pending.size()];
-  for(int i=0;i<pending.size();i++)names[i]=pending.get(i).title;
-  dialog().setTitle("Выберите задания (кроме активного)").setMultiChoiceItems(names,selected,(d,i,on)->selected[i]=on).setNegativeButton("Отмена",null).setPositiveButton("Действие",(d,w)->{
-   java.util.HashSet<String> ids=new java.util.HashSet<>();for(int i=0;i<selected.length;i++)if(selected[i])ids.add(pending.get(i).taskId);
-   if(ids.isEmpty())return;
-   dialog().setTitle("Выбрано: "+ids.size()).setItems(new String[]{"Высокий приоритет","Обычный приоритет","Низкий приоритет","Приостановить","Снять индивидуальную паузу","Удалить"},(a,action)->{
+  try{
+   ArrayList<QueueStore.Job> pending=QueueStore.jobs(this);pending.removeIf(job->DownloadService.isRunning(job.taskId));
+   QueueDiagnostics.log(this,"group dialog open count="+pending.size());
+   if(pending.isEmpty()){Toast.makeText(this,"Нет ожидающих заданий",Toast.LENGTH_SHORT).show();return;}
+   ArrayList<String> candidates=new ArrayList<>();for(QueueStore.Job job:pending)candidates.add(job.taskId);
+   GroupSelection selection=new GroupSelection(candidates);
+   LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(16),dp(4),dp(16),dp(4));
+   TextView count=text("",14);panel.addView(count);
+   LinearLayout controls=new LinearLayout(this);
+   Button all=new Button(this),none=new Button(this);all.setText("Выбрать все");none.setText("Снять выделение");all.setAllCaps(false);none.setAllCaps(false);
+   controls.addView(all,new LinearLayout.LayoutParams(0,-2,1));controls.addView(none,new LinearLayout.LayoutParams(0,-2,1));panel.addView(controls);
+   ListView list=new ListView(this);SafeDialogBuilder.hideScrollBars(list);
+   list.setDividerHeight(dp(1));
+   int height=Math.max(dp(72),Math.min(dp(300),getResources().getDisplayMetrics().heightPixels/3));
+   panel.addView(list,new LinearLayout.LayoutParams(-1,height));
+   android.app.AlertDialog d=dialog().setTitle("Групповой выбор").setView(panel).setNegativeButton("Отмена",null).setPositiveButton("Действие",null).create();
+   Runnable update=()->{count.setText("Выбрано: "+selection.count()+" / "+selection.total());Button next=d.getButton(-1);if(next!=null)next.setEnabled(selection.count()>0);all.setEnabled(selection.count()<selection.total());none.setEnabled(selection.count()>0);};
+   BaseAdapter adapter=new BaseAdapter(){
+    public int getCount(){return pending.size();}
+    public Object getItem(int position){return pending.get(position);}
+    public long getItemId(int position){return position;}
+    public View getView(int position,View convertView,android.view.ViewGroup parent){
+     CheckBox check=convertView instanceof CheckBox?(CheckBox)convertView:new CheckBox(MainActivity.this);
+     QueueStore.Job job=pending.get(position);
+     check.setOnCheckedChangeListener(null);check.setText(job.title);check.setTextSize(15);check.setMinHeight(dp(48));check.setPadding(dp(4),dp(6),dp(4),dp(6));check.setChecked(selection.contains(job.taskId));
+     check.setOnCheckedChangeListener((button,checked)->{selection.set(job.taskId,checked);update.run();});return check;
+    }
+   };
+   list.setAdapter(adapter);
+   all.setOnClickListener(v->{selection.selectAll();adapter.notifyDataSetChanged();update.run();});
+   none.setOnClickListener(v->{selection.clear();adapter.notifyDataSetChanged();update.run();});
+   d.show();update.run();
+   d.getButton(-1).setOnClickListener(v->{try{
+    java.util.Set<String> ids=eligibleGroup(selection.snapshot());
+    if(ids.isEmpty()){Toast.makeText(this,"Нет доступных выбранных заданий",Toast.LENGTH_SHORT).show();d.dismiss();return;}
+    d.dismiss();groupActions(ids);
+   }catch(RuntimeException e){groupFailure(e);}});
+  }catch(RuntimeException e){groupFailure(e);}
+ }
+ java.util.Set<String> eligibleGroup(java.util.Set<String> selected){
+  ArrayList<String> available=new ArrayList<>();for(QueueStore.Job job:QueueStore.jobs(this))if(!DownloadService.isRunning(job.taskId))available.add(job.taskId);
+  return GroupSelection.eligible(selected,available);
+ }
+ void groupFailure(RuntimeException error){
+  QueueDiagnostics.log(this,"group UI/action failed "+CrashReport.format(error,true));
+  Toast.makeText(this,"Не удалось выполнить групповую операцию. Сохраните журнал очереди.",Toast.LENGTH_LONG).show();
+ }
+ void groupActions(java.util.Set<String> selected){
+  dialog().setTitle("Выбрано: "+selected.size()).setItems(new String[]{"Высокий приоритет","Обычный приоритет","Низкий приоритет","Приостановить","Снять индивидуальную паузу","Удалить"},(a,action)->{
+   try{
+    java.util.Set<String> ids=eligibleGroup(selected);
+    if(ids.isEmpty()){Toast.makeText(this,"Нет доступных выбранных заданий",Toast.LENGTH_SHORT).show();return;}
     if(action==5){if(DownloadService.active||DownloadService.searches>0){Toast.makeText(this,"Сначала остановите очередь и поиск",Toast.LENGTH_LONG).show();return;}
-     dialog().setTitle("Удалить выбранные задания?").setMessage("Незавершённые файлы выбранных заданий будут удалены.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(q,x)->groupDelete(ids)).show();
+     dialog().setTitle("Удалить выбранные задания?").setMessage("Незавершённые файлы выбранных заданий будут удалены.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(q,x)->{try{groupDelete(eligibleGroup(ids));}catch(RuntimeException e){groupFailure(e);}}).show();
     }else{int count=QueueStore.groupUpdate(this,ids,action<3?0:action==3?1:2,2-action);if(action==4&&!QueueStore.paused(this))startQueue();else DownloadService.settingsChanged(this);Toast.makeText(this,"Обновлено: "+count,Toast.LENGTH_SHORT).show();signature="";refreshManager();}
-   }).setNegativeButton("Отмена",null).show();
-  }).show();
+   }catch(RuntimeException e){groupFailure(e);}
+  }).setNegativeButton("Отмена",null).show();
  }
  void groupDelete(java.util.Set<String> ids){
-  if(DownloadService.active||DownloadService.searches>0)return;
+  if(DownloadService.active||DownloadService.searches>0){Toast.makeText(this,"Сначала остановите очередь и поиск",Toast.LENGTH_LONG).show();return;}
   int deleted=0,failed=0;for(QueueStore.Job job:QueueStore.jobs(this))if(ids.contains(job.taskId)){try{QueueStore.removeWithPartial(this,job);deleted++;}catch(Exception e){failed++;lastError=android.util.Log.getStackTraceString(e);}}DownloadService.settingsChanged(this);
   Toast.makeText(this,"Удалено: "+deleted+"; ошибок: "+failed,Toast.LENGTH_LONG).show();signature="";refreshManager();
  }
@@ -186,10 +230,10 @@ public class MainActivity extends Activity {
   TextView hint=text("По одной ссылке на строку. Лучший совместимый MP4.",13);panel.addView(hint,new LinearLayout.LayoutParams(-1,-2));
   Button batchCategory=styled("Категория: "+categoryLabel(initialCategory),R.drawable.ui_folder);batchCategory.setSingleLine(true);batchCategory.setEllipsize(android.text.TextUtils.TruncateAt.END);panel.addView(batchCategory,new LinearLayout.LayoutParams(-1,-2));batchCategory.setOnClickListener(v->chooseAddCategory(()->batchCategory.setText("Категория: "+categoryLabel(HistoryStore.lastCategory(this)))));
   TextView count=text(QueueControls.batchCountLabel(0),13);panel.addView(count,new LinearLayout.LayoutParams(-1,-2));
-  EditText input=new EditText(this);input.setHint("https://...\nhttps://...");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);input.setSingleLine(false);input.setHorizontallyScrolling(false);input.setLines(5);input.setGravity(android.view.Gravity.TOP|android.view.Gravity.START);input.setTextSize(15);input.setVerticalScrollBarEnabled(true);input.setScrollbarFadingEnabled(false);input.setContentDescription("Ссылки для пакетного поиска");panel.addView(input,new LinearLayout.LayoutParams(-1,-2));
+  EditText input=new EditText(this);input.setHint("https://...\nhttps://...");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);input.setSingleLine(false);input.setHorizontallyScrolling(false);input.setLines(5);input.setGravity(android.view.Gravity.TOP|android.view.Gravity.START);input.setTextSize(15);SafeDialogBuilder.hideScrollBars(input);input.setContentDescription("Ссылки для пакетного поиска");panel.addView(input,new LinearLayout.LayoutParams(-1,-2));
   // The text editor scrolls independently; a second scroll area keeps the rest reachable
   // even in an unusually short window (landscape/DeX or an open keyboard).
-  ScrollView content=new ScrollView(this);content.setFillViewport(false);content.addView(panel,new ScrollView.LayoutParams(-1,-2));
+  ScrollView content=new ScrollView(this);SafeDialogBuilder.hideScrollBars(content);content.setFillViewport(false);content.addView(panel,new ScrollView.LayoutParams(-1,-2));
   input.setOnTouchListener((v,event)->{int action=event.getActionMasked();if(action==android.view.MotionEvent.ACTION_DOWN)v.getParent().requestDisallowInterceptTouchEvent(true);else if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)v.getParent().requestDisallowInterceptTouchEvent(false);return false;});
   android.app.AlertDialog d=dialog().setTitle("Пакет ссылок").setView(content).setNegativeButton("Отмена",null).setPositiveButton("Найти и добавить",null).create();
   if(d.getWindow()!=null)d.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);panel.requestFocus();d.show();
@@ -314,7 +358,7 @@ public class MainActivity extends Activity {
   }
   try{QueueStore.removeWithPartial(this,job);DownloadService.settingsChanged(this);refreshManager();}catch(Exception e){lastError=android.util.Log.getStackTraceString(e);Toast.makeText(this,"Не удалось удалить временные файлы",Toast.LENGTH_LONG).show();}
  }
- android.app.AlertDialog.Builder dialog(){return new android.app.AlertDialog.Builder(this,R.style.AppDialog);}
+ android.app.AlertDialog.Builder dialog(){return new SafeDialogBuilder(this,R.style.AppDialog);}
  void deleteTree(File f){File[] children=f.listFiles();if(children!=null)for(File c:children)deleteTree(c);f.delete();}
  void error(Exception e){runOnUiThread(()->{setBusy(false);lastError=android.util.Log.getStackTraceString(e);progress.setProgress(0);details.setText("");String m=e.getMessage();String low=lastError.toLowerCase(java.util.Locale.ROOT);String friendly=low.contains("only available to followers")?"Видео доступно только подписчикам":low.contains("incompleteread")?"Сервер передал неполный ответ. Повторите поиск позже.":low.contains("unsupported url")?(low.contains("ok.ru/clip/")?"Не удалось обработать ссылку OK Клипа":"Ссылка пока не поддерживается"):(low.contains("no address associated")||low.contains("name resolution"))?"Ошибка DNS. Повторите скачивание той же ссылки и качества.":low.contains("timed out")?"Превышено время ожидания ответа":low.contains("загрузка отменена")?"Загрузка отменена":(m==null?e.toString():m.substring(Math.max(0,m.length()-350)));status.setText(friendly+"\nСообщить об ошибке можно в настройках.");});}
 }
