@@ -147,6 +147,19 @@ def extract(url, callback=None):
 def versions():
     return 'Python ' + sys.version.split()[0] + ' · yt-dlp ' + __version__
 
+def format_size(value):
+    units = ('Б', 'КБ', 'МБ', 'ГБ', 'ТБ', 'ПБ', 'ЭБ')
+    value = max(0, float(value))
+    index = 0
+    while value >= 1024 and index < len(units) - 1:
+        value /= 1024
+        index += 1
+    if index and index < len(units) - 1 and round(value, 2) >= 1024:
+        value /= 1024
+        index += 1
+    return (('%.2f' if index else '%.0f') % value) + ' ' + units[index]
+
+
 def formats(info):
     fs = [f for f in info.get('formats', []) if not f.get('has_drm') and f.get('url')]
     audio = [f for f in fs if f.get('vcodec') == 'none' and str(f.get('acodec','')).startswith(('mp4a','aac')) and f.get('ext') in ('m4a','mp4')]
@@ -171,7 +184,7 @@ def formats(info):
         names = {'mobile':'Мобильное','lowest':'Минимальное','low':'Низкое','sd':'SD','hd':'HD','full':'Full HD','quad':'QHD','ultra':'Ultra HD'}
         resolution = (str(f['width'])+' × '+str(f['height'])) if f.get('width') and f.get('height') else str(f['height'])+'p' if f.get('height') else names.get(f['format_id'],f['format_id'])
         label = resolution+' · MP4'+(' · проверка дорожек' if unknown_direct else ' · объединение' if a else '')
-        if size: label += ' · ~%.1f МБ' % (size/1048576)
+        if size: label += ' · ~' + format_size(size)
         result.append((key,label,f.get('height') or 0,f.get('tbr') or 0))
     if is_ok:
         order = {'mobile':1,'lowest':2,'low':3,'sd':4,'hd':5,'full':6,'quad':7,'ultra':8}

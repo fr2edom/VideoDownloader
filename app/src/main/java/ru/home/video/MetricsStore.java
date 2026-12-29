@@ -12,9 +12,9 @@ final class MetricsStore {
     }
     static void save(Context c,String taskId,DownloadMetrics metrics,long now,boolean durable){
         try{
-            SharedPreferences.Editor e=prefs(c).edit().putString(taskId,metrics.encode(now));
+            synchronized(metrics){SharedPreferences.Editor e=prefs(c).edit().putString(taskId,metrics.encode(now));
             if(durable){if(!e.commit())android.util.Log.w("VidLodeMetrics","Checkpoint failed");}
-            else e.apply();
+            else e.apply();}
         }catch(RuntimeException e){android.util.Log.w("VidLodeMetrics","Checkpoint failed",e);}
     }
     static void remove(Context c,String taskId){

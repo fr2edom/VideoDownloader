@@ -5,6 +5,14 @@ import java.util.ArrayDeque;
 /** Per-task measurements; no Android dependencies. All time arguments are monotonic milliseconds. */
 final class DownloadMetrics {
     private final long[] loaded = new long[2], total = new long[2], previous = {-1,-1};
+    private DownloadTimeline timeline=new DownloadTimeline();
+    synchronized void initializeTimeline(long now,boolean fresh,boolean paused){timeline.initialize(now,fresh,paused);}
+    synchronized void recoverTimeline(long now){timeline.recover(now);}
+    synchronized void startTimeline(long now){timeline.startSession(now);}
+    synchronized void state(String state,long now){timeline.transition(state,now);}
+    synchronized void parameters(long now,int global,int individual,String priority,String transport){timeline.parameters(now,global,individual,priority,transport);}
+    synchronized void event(long now,String text){timeline.event(now,text);}
+    synchronized DownloadTimeline timeline(long now){return timeline.present()?DownloadTimeline.decode(timeline.encode(now)):new DownloadTimeline();}
     private final ArrayDeque<Long> graph = new ArrayDeque<>();
     private boolean split, configured, running;
     private long started, elapsed, observed, retries, lastSample = -1;
@@ -37,6 +45,7 @@ final class DownloadMetrics {
         updateBytes(index,bytes);
         if(size>0)total[index]=Math.max(loaded[index],size);
         speed=Double.isFinite(rate)?Math.max(0,rate):0;
+        timeline.point(System.currentTimeMillis(),speed,false);
         peak=Math.max(peak,speed); eta=seconds>=0?seconds:-1;
         if(lastSample<0||now-lastSample>=1000){
             if(graph.size()==60)graph.removeFirst();
@@ -66,6 +75,7 @@ final class DownloadMetrics {
             .append('|').append(loaded[0]).append('|').append(loaded[1]).append('|').append(total[0]).append('|').append(total[1])
             .append('|').append(s.elapsed).append('|').append(observed).append('|').append(peak).append('|').append(retries);
         for(long point:graph)b.append('|').append(point);
+        if(timeline.present())b.append("|T:").append(timeline.encode(System.currentTimeMillis()));
         return b.toString();
     }
     static DownloadMetrics decode(String raw){
@@ -73,14 +83,14 @@ final class DownloadMetrics {
         if(raw==null||raw.isEmpty())return m;
         try{
             String[] p=raw.split("\\|",-1);
-            if(p.length<11||p.length>71||!"1".equals(p[0]))return new DownloadMetrics();
+            if(p.length<11||p.length>72||!"1".equals(p[0]))return new DownloadMetrics();
             m.configured="1".equals(p[1]);m.split="1".equals(p[2]);
             m.loaded[0]=Math.max(0,Long.parseLong(p[3]));m.loaded[1]=Math.max(0,Long.parseLong(p[4]));
             m.total[0]=Math.max(0,Long.parseLong(p[5]));m.total[1]=Math.max(0,Long.parseLong(p[6]));
             m.elapsed=Math.max(0,Long.parseLong(p[7]));m.observed=Math.max(0,Long.parseLong(p[8]));
             m.peak=Double.parseDouble(p[9]);if(!Double.isFinite(m.peak)||m.peak<0)m.peak=0;
             m.retries=Math.max(0,Long.parseLong(p[10]));
-            for(int i=11;i<p.length;i++)m.graph.addLast(Math.max(0,Long.parseLong(p[i])));
+            for(int i=11;i<p.length;i++){if(p[i].startsWith("T:")&&i==p.length-1)m.timeline=DownloadTimeline.decode(p[i].substring(2));else if(m.graph.size()<60)m.graph.addLast(Math.max(0,Long.parseLong(p[i])));}
             return m;
         }catch(RuntimeException e){return new DownloadMetrics();}
     }

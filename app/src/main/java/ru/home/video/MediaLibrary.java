@@ -254,14 +254,30 @@ final class MediaLibrary {
   if(!visible||closed)return;
   for(int i=0;i<list.getChildCount();i++){View v=list.getChildAt(i);if(v instanceof Row){Row row=(Row)v;Record r=currentByKey(row.key);if(r!=null)bindCover(row,r);}}
  }
+ private static boolean usableCover(Bitmap bitmap){
+  if(bitmap==null)return false;
+  Bitmap sample=bitmap.getConfig()==Bitmap.Config.HARDWARE?bitmap.copy(Bitmap.Config.ARGB_8888,false):bitmap;
+  if(sample==null)return false;
+  try{int[] pixels=new int[144];for(int y=0;y<12;y++)for(int x=0;x<12;x++)
+   pixels[y*12+x]=sample.getPixel(Math.min(sample.getWidth()-1,(2*x+1)*sample.getWidth()/24),Math.min(sample.getHeight()-1,(2*y+1)*sample.getHeight()/24));
+   return ThumbnailPolicy.usable(pixels);
+  }finally{if(sample!=bitmap)sample.recycle();}
+ }
  private Bitmap thumbnail(Record r){
   try{
    Uri uri=localUri(r);
-   try{Bitmap bitmap=a.getContentResolver().loadThumbnail(uri,new Size(256,144),null);if(bitmap!=null)return bitmap;}catch(Exception ignored){}
+   try{Bitmap bitmap=a.getContentResolver().loadThumbnail(uri,new Size(256,144),null);if(usableCover(bitmap))return bitmap;if(bitmap!=null)bitmap.recycle();}catch(Exception ignored){}
    if(!visible||closed)return null;
    MediaMetadataRetriever retriever=new MediaMetadataRetriever();
-   try{retriever.setDataSource(a,uri);return retriever.getScaledFrameAtTime(-1,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,256,144);}
-   finally{try{retriever.release();}catch(Exception ignored){}}
+   try{
+    retriever.setDataSource(a,uri);long duration=0;
+    try{duration=Long.parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));}catch(Exception ignored){}
+    for(long time:ThumbnailPolicy.times(duration)){
+     if(!visible||closed)return null;
+     try{Bitmap bitmap=retriever.getScaledFrameAtTime(time,MediaMetadataRetriever.OPTION_CLOSEST,256,144);if(usableCover(bitmap))return bitmap;if(bitmap!=null)bitmap.recycle();}catch(Exception ignored){}
+    }
+    return null;
+   }finally{try{retriever.release();}catch(Exception ignored){}}
   }catch(Exception|OutOfMemoryError ignored){return null;}
  }
  private void viewMenu(){
