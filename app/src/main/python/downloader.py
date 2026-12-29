@@ -1,12 +1,13 @@
 import json, os, traceback, time, sys, re, copy, html
 from urllib.request import Request, urlopen
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, parse_qsl, urlencode
 from yt_dlp.version import __version__
 from urllib.parse import urlparse, urlunparse
 import yt_dlp
 from contextlib import nullcontext
 from live_rate import LiveRate, native_rate_scope
 from recovery import classify, search_failure
+from search_policy import SearchBudget, SearchRejected, reject_collection
 from size_policy import stream_size_info, combined_size, enrich_direct_sizes
 
 def validate(url):
@@ -19,7 +20,15 @@ def normalize(url):
     validate(url)
     p = urlparse(url)
     if p.hostname == "vk.ru":
-        return urlunparse(p._replace(netloc="vk.com"))
+        p = p._replace(netloc="vk.com")
+        url = urlunparse(p)
+    # Detach only an unambiguous single-video reference from a feed/group wrapper.
+    # Preserve all other query parameters; do not strip access hashes or list tokens.
+    if p.hostname in ('vk.com','m.vk.com','vkvideo.ru') and re.fullmatch(r'/(?:feed|videos-?\d+)/?', p.path):
+        pairs = parse_qsl(p.query, keep_blank_values=True)
+        refs = [value for key,value in pairs if key == 'z']
+        if len(refs)==1 and re.fullmatch(r'(?:video|clip)-?\d+_\d+', refs[0]):
+            return urlunparse(p._replace(path='/'+refs[0],query=urlencode([(k,v) for k,v in pairs if k!='z'])))
     if p.hostname in ('ok.ru', 'm.ok.ru', 'www.ok.ru'):
         match = re.fullmatch(r'/video(?:embed)?/(\d+)/?', p.path)
         if match:
@@ -68,7 +77,31 @@ def options(callback=None, rate_limit=0, retry_limit=10):
         opts['ratelimit'] = rate_limit
     return opts
 
-def extract_one(url, callback=None):
+class SearchYoutubeDL(yt_dlp.YoutubeDL):
+    def process_ie_result(self, ie_result, *args, **kwargs):
+        # Also catches collections returned through a redirect/transparent URL.
+        reject_collection(ie_result)
+        return super().process_ie_result(ie_result, *args, **kwargs)
+
+
+def extract_one(url, callback=None, budget=None):
+    if budget is not None:
+        while True:
+            budget.begin()
+            try:
+                opts = options(callback, retry_limit=0)
+                opts.update(socket_timeout=budget.timeout(), playlistend=1, extractor_retries=0)
+                with SearchYoutubeDL(opts) as y:
+                    result = y.extract_info(url, download=False)
+                budget.check()
+                reject_collection(result)
+                return result
+            except Exception as e:
+                if not budget.retry(search_failure(e)):
+                    raise
+                cancel_sleep(min(2, budget.attempts), callback)
+                notify_retry(callback)
+    # Download preparation retains its established retry and timeout policy.
     for attempt in range(6):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
@@ -94,7 +127,7 @@ def clip_movie_id(page, clip_id):
         raise ValueError('OK Клип: не найден однозначный movieId для клипа ' + clip_id)
     return ids.pop()
 
-def resolve_ok_clip(url, callback=None):
+def resolve_ok_clip(url, callback=None, budget=None):
     p = urlparse(url)
     if p.hostname not in ('ok.ru', 'm.ok.ru', 'www.ok.ru'):
         return url
@@ -107,12 +140,15 @@ def resolve_ok_clip(url, callback=None):
     else:
         return url
     canonical = 'https://ok.ru/clip/' + owner + '/' + clip
-    for attempt in range(6):
-        if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
-        if callback: callback.attempt(attempt + 1)
+    for attempt in range(6 if budget is None else 3):
+        if budget is not None:
+            budget.begin()
+        else:
+            if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
+            if callback: callback.attempt(attempt + 1)
         try:
             req = Request(canonical, headers={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Accept-Language':'ru-RU,ru;q=0.9'})
-            with urlopen(req, timeout=30) as response:
+            with urlopen(req, timeout=30 if budget is None else budget.timeout()) as response:
                 final = urlparse(response.geturl())
                 if final.scheme != 'https' or final.hostname not in ('ok.ru','m.ok.ru','www.ok.ru'):
                     raise ValueError('OK Клип: неожиданный адрес перенаправления')
@@ -123,23 +159,28 @@ def resolve_ok_clip(url, callback=None):
             return 'https://ok.ru/video/' + movie
         except OSError as e:
             check_cancelled(callback)
-            if attempt == 5: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
-            cancel_sleep((2, 4, 8, 15, 30)[attempt], callback)
+            if budget is not None:
+                if not budget.retry(search_failure(e)):
+                    raise
+                cancel_sleep(min(2, budget.attempts), callback)
+            else:
+                if attempt == 5: raise RuntimeError('OK Клип: ошибка получения HTML: '+str(e)) from e
+                cancel_sleep((2, 4, 8, 15, 30)[attempt], callback)
             notify_retry(callback)
 
-def extract(url, callback=None):
+def extract(url, callback=None, budget=None):
     original = url
-    url = resolve_ok_clip(url, callback)
+    url = resolve_ok_clip(url, callback, budget)
     try:
-        return extract_one(url, callback)
+        return extract_one(url, callback, budget)
     except Exception as e:
         match = re.fullmatch(r'https://ok\.ru/video/(\d+)', url)
         msg = str(e).lower()
-        if not match or (callback and callback.cancelled()) or not any(x in msg for x in ('unable to extract player', 'unsupported url', 'incomplete read', 'incompleteread', 'timeout', 'timed out')):
+        if not match or (budget is not None and not budget.can_attempt()) or (callback and callback.cancelled()) or not any(x in msg for x in ('unable to extract player', 'unsupported url', 'incomplete read', 'incompleteread', 'timeout', 'timed out')):
             raise
         try:
             notify_retry(callback)
-            return extract_one('https://ok.ru/videoembed/' + match.group(1), callback)
+            return extract_one('https://ok.ru/videoembed/' + match.group(1), callback, budget)
         except Exception as fallback:
             if original != url:
                 raise RuntimeError('OK Клип: '+original+' -> '+url+'; '+str(fallback)) from fallback
@@ -211,18 +252,27 @@ def selected_size(info, fmt):
 
 def _inspect(url, callback=None, size_probe_limit=6):
     url = normalize(url)
-    info = extract(url, callback)
+    budget = SearchBudget(callback)
+    info = extract(url, callback, budget)
+    budget.check()
+    reject_collection(info)
+    if not isinstance(info, dict):
+        raise SearchRejected('extractor_metadata')
+    raw = info.get('formats') or []
+    if not isinstance(raw, list) or any(not isinstance(f, dict) for f in raw):
+        raise SearchRejected('extractor_metadata')
+    if not raw:
+        raise SearchRejected('no_formats')
     fs = formats(info)
     if not fs:
-        summary = [{k:f.get(k) for k in ('format_id','ext','vcodec','acodec','height','protocol','has_drm')} for f in info.get('formats',[])]
-        raise ValueError('Нет совместимых форматов: '+json.dumps(summary,ensure_ascii=False))
+        raise SearchRejected('protected' if all(f.get('has_drm') for f in raw) else 'incompatible_formats')
     if size_probe_limit:
         # A package automatically chooses the highest quality; do not spend
         # extra probe time on its other alternatives.
         candidates = fs[:1] if size_probe_limit==1 else fs
         enrich_direct_sizes(info, [fid for f in candidates for fid in json.loads(f[0])],
                             lambda: bool(callback and callback.cancelled()), limit=min(6, max(0, int(size_probe_limit))))
-        check_cancelled(callback)
+        budget.check()
         fs = formats(info)
     result=[]
     for f in fs:

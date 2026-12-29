@@ -104,5 +104,5 @@ class SizePolicyTests(unittest.TestCase):
     def test_search_unsupported(self):
         self.assertEqual(search_failure(RuntimeError('ERROR: Unsupported URL: https://secret.example/abc')),'unsupported')
     def test_search_other_codes(self):
-        for error,reason in [(TimeoutError(),'transient'),(ValueError('Нет совместимых форматов'),'no_formats'),(RuntimeError('Загрузка отменена'),'cancelled'),(RuntimeError('error'),'unknown')]:
+        for error,reason in [(TimeoutError(),'timeout'),(ValueError('Нет совместимых форматов'),'no_formats'),(RuntimeError('Загрузка отменена'),'cancelled'),(RuntimeError('error'),'unknown')]:
             self.assertEqual(search_failure(error),reason)

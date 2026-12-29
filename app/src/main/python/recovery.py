@@ -59,22 +59,43 @@ def classify(error):
 
 def search_failure(error):
     """Bounded reason for UI/journal, never original URL or error text."""
-    pending, seen, messages = [error], set(), []
+    from search_policy import SearchRejected
+    pending, seen, errors = [error], set(), []
     while pending and len(seen) < 16:
         item = pending.pop()
         if not isinstance(item, BaseException) or id(item) in seen:
             continue
         seen.add(id(item))
-        messages.append(str(item).lower())
+        errors.append(item)
         pending.extend([item.__cause__ or item.__context__, getattr(item, 'reason', None),
                         getattr(item, 'cause', None)])
         exc_info = getattr(item, 'exc_info', None)
         if isinstance(exc_info, tuple) and len(exc_info) > 1:
             pending.append(exc_info[1])
+    messages = [str(item).lower() for item in errors]
+    for item in errors:
+        if isinstance(item, SearchRejected):
+            return item.reason
     if any('загрузка отменена' in m or 'поиск отменён' in m for m in messages):
         return 'cancelled'
     if any('unsupported url' in m for m in messages):
         return 'unsupported'
     if any('нет совместимых форматов' in m for m in messages):
         return 'no_formats'
-    return classify(error)
+    if any('нужна https-ссылка' in m for m in messages):
+        return 'invalid'
+    if any((isinstance(e, KeyError) and e.args and e.args[0] == 'video_balancer') for e in errors) or any("keyerror('video_balancer')" in m for m in messages):
+        return 'extractor_metadata'
+    # Permanent reasons (including TLS verification and 401/403/404) win.
+    category = classify(error)
+    if category == 'permanent':
+        return 'permanent'
+    if any(isinstance(e, socket.gaierror) for e in errors) or any(t in m for m in messages for t in ('no address associated', 'name resolution', 'getaddrinfo', 'nodename nor servname')):
+        return 'dns'
+    if any(isinstance(e, TimeoutError) for e in errors) or any(t in m for m in messages for t in ('timed out', 'timeout')):
+        return 'timeout'
+    if category != 'unknown':
+        return category
+    if any(type(e).__name__ in ('ExtractorError', 'DownloadError') for e in errors) or any('an extractor error has occurred' in m for m in messages):
+        return 'extractor_error'
+    return 'unknown'

@@ -1,0 +1,108 @@
+package ru.home.video;
+
+import android.content.*;
+import android.os.*;
+import org.json.JSONObject;
+import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
+
+/** Deadline-enforced metadata IPC; never blocks the activity or runs yt-dlp in the queue process. */
+final class SearchClient {
+ private static final Handler MAIN=new Handler(Looper.getMainLooper());
+ private static final Semaphore SERIAL=new Semaphore(1);
+ private static final AtomicInteger NEXT=new AtomicInteger(1);
+ static final class Failure extends IOException {
+  final String reason;
+  Failure(String reason){super(SearchDiagnostics.kind(reason));this.reason=SearchDiagnostics.kind(reason);}
+ }
+ private SearchClient(){}
+ static JSONObject inspect(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt) throws Exception {
+  String rejected=SearchDiagnostics.preflight(url);
+  if(!rejected.isEmpty())throw new Failure(rejected);
+  while(true){
+   if(cancelled.getAsBoolean())throw new Failure("cancelled");
+   long left=SearchGate.workRemaining(deadline,SystemClock.elapsedRealtime());
+   if(left<=0)throw new Failure("timeout");
+   if(SERIAL.tryAcquire(Math.min(100,left),TimeUnit.MILLISECONDS))break;
+  }
+  Request request=new Request(context.getApplicationContext(),url,probe,cancelled,attempt);
+  try{
+   MAIN.post(request::bind);
+   while(true){
+    if(cancelled.getAsBoolean())throw new Failure("cancelled");
+    long left=SearchGate.workRemaining(deadline,SystemClock.elapsedRealtime());
+    if(left<=0)throw new Failure("timeout");
+    if(request.done.await(Math.min(100,left),TimeUnit.MILLISECONDS)){
+     if(cancelled.getAsBoolean())throw new Failure("cancelled");
+     if(request.result!=null)return new JSONObject(request.result);
+     throw new Failure(request.reason);
+    }
+   }
+  }finally{
+   request.closed=true;MAIN.post(request::close);
+   try{request.cleaned.await(Math.min(SearchGate.CLEANUP_MS,SearchGate.remaining(deadline,SystemClock.elapsedRealtime())),TimeUnit.MILLISECONDS);}
+   finally{SERIAL.release();}
+  }
+ }
+ private static final class Request implements ServiceConnection {
+  final Context context;final String url;final int probe,id=NEXT.getAndIncrement();
+  final BooleanSupplier cancelled;final IntConsumer attempt;
+  final CountDownLatch done=new CountDownLatch(1),cleaned=new CountDownLatch(1);
+  volatile boolean closed;boolean bound,finished;Messenger remote;
+  volatile String result,reason="worker_exit";int servicePid;
+  final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
+  Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a){context=c;url=u;probe=p;cancelled=stop;attempt=a;}
+  void bind(){
+   if(closed||cancelled.getAsBoolean()){complete(null,"cancelled");return;}
+   try{bound=context.bindService(new Intent(context,SearchService.class),this,Context.BIND_AUTO_CREATE);
+    if(!bound)complete(null,"worker_exit");
+   }catch(RuntimeException e){complete(null,"worker_exit");}
+  }
+  @Override public void onServiceConnected(ComponentName name,IBinder binder){
+   if(closed||finished||cancelled.getAsBoolean()){complete(null,"cancelled");return;}
+   remote=new Messenger(binder);
+   Message msg=Message.obtain(null,SearchService.START,id,0);msg.replyTo=reply;
+   Bundle b=new Bundle();b.putString("url",url);b.putInt("probe",probe);msg.setData(b);
+   try{remote.send(msg);}catch(RemoteException|RuntimeException e){complete(null,"worker_exit");}
+  }
+  @Override public void onServiceDisconnected(ComponentName name){complete(null,"worker_exit");}
+  @Override public void onBindingDied(ComponentName name){complete(null,"worker_exit");}
+  @Override public void onNullBinding(ComponentName name){complete(null,"worker_exit");}
+  boolean receive(Message msg){
+   if(msg.arg1!=id||finished)return true;
+   String value=msg.getData().getString("value");
+   if(msg.what==SearchService.STARTED){
+    try{servicePid=Integer.parseInt(value);}catch(Exception ignored){}
+    return true;
+   }
+   if(closed||cancelled.getAsBoolean())return true;
+   if(msg.what==SearchService.ATTEMPT){try{attempt.accept(Integer.parseInt(value));}catch(RuntimeException ignored){}}
+   else if(msg.what==SearchService.OK)complete(value,"extractor_error");
+   else if(msg.what==SearchService.ERROR)complete(null,msg.getData().getString("reason","unknown"));
+   return true;
+  }
+  void complete(String value,String why){
+   if(finished)return;finished=true;result=value;reason=SearchDiagnostics.kind(why);done.countDown();
+  }
+  void close(){
+   try{
+    if(!finished&&remote!=null){
+     // Stop only this request in the private search process. If its main looper
+     // is hung, a PID supplied by that live private binder is a fallback.
+     try{remote.send(Message.obtain(null,SearchService.STOP,id,0));}catch(RemoteException|RuntimeException ignored){}
+     if(servicePid>0&&servicePid!=android.os.Process.myPid()&&remote.getBinder().isBinderAlive()){
+      try{android.os.Process.killProcess(servicePid);}catch(RuntimeException ignored){}
+     }
+    }
+   }finally{
+    try{if(bound){bound=false;context.unbindService(this);}}catch(RuntimeException ignored){}
+    cleaned.countDown();
+   }
+  }
+ }
+}

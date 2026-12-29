@@ -17,11 +17,41 @@ public class MainActivity extends Activity {
  EditText url; TextView status; Spinner quality; Button inspect,download; ProgressBar progress;
  ArrayList<String> ids=new ArrayList<>(),sizeKinds=new ArrayList<>(); ArrayList<Long> sizes=new ArrayList<>(); String inspected=""; boolean busy=false; String lastError=""; TextView details;
  volatile boolean cancelRequested=false; Button cancel,open,paste; String videoTitle="Видео"; Uri savedUri;
- public class Callback { final int generation; volatile String searchError="unknown"; public void searchFailure(String reason){searchError=SearchDiagnostics.kind(reason);} Callback(int g){generation=g;} public void retry(){} public boolean cancelled(){return cancelledGeneration==generation;} public void attempt(int n){runOnUiThread(()->{if(busy&&generation==searchGeneration&&!cancelled())details.setText("Получение информации: попытка "+n+" из 6");});} }
+ private final SearchGate searchGate=new SearchGate();
+ private android.app.AlertDialog activeSearchDialog;
+ private long searchStarted;
+ private boolean searchBatch;
+ private boolean searchCancelled(int generation){return generation!=searchGeneration||cancelledGeneration==generation||!searchGate.owns(generation);}
+ private int beginSearch(boolean batch,int total){
+  int generation=++searchGeneration;searchGate.begin(generation);searchStarted=android.os.SystemClock.elapsedRealtime();searchBatch=batch;
+  DownloadService.beginSearch();DownloadService.logState(this,"search begin batch="+batch+" count="+total);return generation;
+ }
+ private void finishSearch(int generation,String outcome){
+  if(!searchGate.finish(generation))return;
+  try{DownloadService.endSearch(getApplicationContext());}
+  finally{DownloadService.logState(this,"search finish batch="+searchBatch+" outcome="+outcome+" elapsedMs="+(android.os.SystemClock.elapsedRealtime()-searchStarted));}
+ }
+ private void cancelSearch(int generation){
+  if(!searchGate.owns(generation))return;
+  cancelledGeneration=generation;
+  boolean batch=searchBatch;android.app.AlertDialog d=activeSearchDialog;activeSearchDialog=null;
+  try{setBusy(false);if(d!=null)d.dismiss();if(!batch){emptyResult();result.removeAllViews();status.setTextColor(0xffeeeeee);status.setText("Поиск отменён");result.addView(status);}else Toast.makeText(this,"Пакет отменён, задания не добавлены",Toast.LENGTH_SHORT).show();}
+  finally{finishSearch(generation,"cancelled");}
+ }
+ private void awaitSearchIdle(int generation,long deadline) throws Exception {
+  long until=Math.min(deadline,android.os.SystemClock.elapsedRealtime()+SearchGate.DRAIN_MS);
+  while(DownloadService.active){
+   if(searchCancelled(generation))throw new SearchClient.Failure("cancelled");
+   if(android.os.SystemClock.elapsedRealtime()>=until)throw new SearchClient.Failure("queue_busy");
+   Thread.sleep(100);
+  }
+  if(searchCancelled(generation))throw new SearchClient.Failure("cancelled");
+ }
+ private String searchReason(Exception error){return error instanceof SearchClient.Failure?((SearchClient.Failure)error).reason:"extractor_error";}
  @Override public void onCreate(Bundle b){CrashDiagnostics.install(this);super.onCreate(b); if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
  buildAddScreen();
  installManager();sync();boolean shortcut=shortcut(getIntent());if(!shortcut&&!DownloadService.engaged()){try{QueueStore.cleanup(this);}catch(Exception e){lastError=android.util.Log.getStackTraceString(e);}if(QueueStore.prefs(this).getBoolean("autoResume",false)&&!QueueStore.paused(this)){DownloadService.requestStart(this);}}receiveShare(getIntent()); }
- ScrollView addScreen; LinearLayout result; Button erase; boolean adding=false; int searchGeneration=0; volatile int cancelledGeneration=-1;
+ ScrollView addScreen; LinearLayout result; Button erase; boolean adding=false; volatile int searchGeneration=0; volatile int cancelledGeneration=-1;
  android.graphics.drawable.GradientDrawable rounded(int color){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(12));return d;}
  void buildAddScreen(){
  addScreen=new ScrollView(this);addScreen.setFillViewport(true);LinearLayout l=new LinearLayout(this);l.setOrientation(1);addScreen.addView(l);
@@ -31,7 +61,7 @@ public class MainActivity extends Activity {
  LinearLayout actions=new LinearLayout(this);body.addView(actions);paste=styled("Вставить ссылку",R.drawable.ui_clipboard);inspect=styled("Найти видео",R.drawable.ui_search);for(Button b:new Button[]{paste,inspect}){b.setBackgroundColor(android.graphics.Color.TRANSPARENT);actions.addView(b,new LinearLayout.LayoutParams(0,dp(100),1));}inspect.setTextColor(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff666666,0xff80b82d}));inspect.setCompoundDrawableTintList(inspect.getTextColors());paste.setOnClickListener(v->{android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(c.hasPrimaryClip())url.setText(c.getPrimaryClip().getItemAt(0).coerceToText(this));});inspect.setOnClickListener(v->lookup());
  categoryChoice=styled("Категория: Без категории",R.drawable.ui_folder);categoryChoice.setSingleLine(true);categoryChoice.setEllipsize(android.text.TextUtils.TruncateAt.END);body.addView(categoryChoice,new LinearLayout.LayoutParams(-1,-2));categoryChoice.setOnClickListener(v->chooseAddCategory(this::refreshAddCategory));refreshAddCategory();
  View line=new View(this);line.setBackgroundColor(0xff383838);body.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));result=new LinearLayout(this);result.setOrientation(1);result.setGravity(android.view.Gravity.CENTER);result.setMinimumHeight(dp(120));body.addView(result,new LinearLayout.LayoutParams(-1,-2));
- status=text("",16);status.setGravity(android.view.Gravity.CENTER);details=text("",14);details.setGravity(android.view.Gravity.CENTER);progress=new ProgressBar(this);progress.setIndeterminate(true);quality=new Spinner(this);download=styled("Скачать видео",R.drawable.ic_download);download.setBackground(rounded(0xff80b82d));download.setTextColor(0xff181818);download.setCompoundDrawableTintList(download.getTextColors());download.setOnClickListener(v->save());cancel=styled("Отменить поиск",R.drawable.ui_close);cancel.setOnClickListener(v->{cancelledGeneration=searchGeneration;status.setText("Отмена поиска…");cancel.setEnabled(false);});
+ status=text("",16);status.setGravity(android.view.Gravity.CENTER);details=text("",14);details.setGravity(android.view.Gravity.CENTER);progress=new ProgressBar(this);progress.setIndeterminate(true);quality=new Spinner(this);download=styled("Скачать видео",R.drawable.ic_download);download.setBackground(rounded(0xff80b82d));download.setTextColor(0xff181818);download.setCompoundDrawableTintList(download.getTextColors());download.setOnClickListener(v->save());cancel=styled("Отменить поиск",R.drawable.ui_close);cancel.setOnClickListener(v->cancelSearch(searchGeneration));
  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){if(!retryRecordId.isEmpty()){retryRecordId="";refreshAddCategory();}if(!busy)emptyResult();}public void afterTextChanged(android.text.Editable e){}});emptyResult(); }
  void emptyResult(){ids.clear();sizes.clear();sizeKinds.clear();inspected="";result.removeAllViews();result.setGravity(android.view.Gravity.CENTER);ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ui_film);icon.setColorFilter(0xff606060);result.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));TextView hint=text("Здесь появится информация о видео после поиска",14);hint.setGravity(android.view.Gravity.CENTER);hint.setTextColor(0xff888888);hint.setPadding(0,dp(12),0,0);result.addView(hint);}
  void showAdd(){if(library!=null)library.setVisible(false);adding=true;settings=false;manager.setVisibility(View.GONE);formView.setVisibility(View.GONE);addScreen.setVisibility(View.VISIBLE);refreshAddCategory();updateNav();}
@@ -80,22 +110,40 @@ public class MainActivity extends Activity {
   android.app.AlertDialog d=dialog().setTitle("Новая категория").setView(input).setNegativeButton("Отмена",null).setPositiveButton("Создать",null).create();
   d.show();d.getButton(-1).setOnClickListener(v->{try{HistoryStore.createAndSelectCategory(this,input.getText().toString());refreshAddCategory();changed.run();d.dismiss();}catch(RuntimeException e){input.setError(e.getMessage()==null?"Не удалось создать категорию":e.getMessage());}});
  }
- void logSearchError(String u,String reason,boolean batch){
-  Uri parsed=Uri.parse(u);QueueDiagnostics.log(this,"search failed source="+SearchDiagnostics.source(parsed.getHost())+" route="+SearchDiagnostics.route(parsed.getPath())+" reason="+SearchDiagnostics.kind(reason)+" batch="+batch);
+ void logSearchError(String u,String reason,boolean batch,long elapsedMs,int position){
+  QueueDiagnostics.log(this,"search failed source="+SearchDiagnostics.sourceUrl(u)+" route="+SearchDiagnostics.routeUrl(u)+" reason="+SearchDiagnostics.kind(reason)+" batch="+batch+" elapsedMs="+Math.max(0,elapsedMs)+(batch?" index="+position:""));
  }
- void lookup(){if(busy)return;String u=url.getText().toString().trim();Uri parsed=Uri.parse(u);String host=parsed.getHost();boolean supported=false;if(host!=null&&"https".equalsIgnoreCase(parsed.getScheme()))for(String d:new String[]{"vk.ru","vk.com","vkvideo.ru","ok.ru","rutube.ru"})if(host.equalsIgnoreCase(d)||host.toLowerCase(java.util.Locale.ROOT).endsWith("."+d))supported=true;
- if(!supported){logSearchError(u,"invalid",false);emptyResult();result.removeAllViews();status.setText(SearchDiagnostics.message("invalid"));result.addView(status);return;}
- emptyResult();result.removeAllViews();setBusy(true);final int generation=++searchGeneration;status.setTextColor(0xffeeeeee);status.setText("Поиск видео…");details.setText("Получение информации и доступных форматов");result.addView(progress,new LinearLayout.LayoutParams(dp(48),dp(48)));result.addView(status);result.addView(details);result.addView(cancel);((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(url.getWindowToken(),0);url.clearFocus();
- DownloadService.beginSearch();
- if(DownloadService.active)details.setText("Ожидание остановки текущей загрузки…");
- final Callback searchCallback=new Callback(generation);
- new Thread(()->{try{while(DownloadService.active){if(cancelledGeneration==generation)throw new IOException("Поиск отменён");Thread.sleep(100);}if(cancelledGeneration==generation)throw new IOException("Поиск отменён");JSONObject obj=new JSONObject(Python.getInstance().getModule("downloader").callAttr("inspect",u,searchCallback).toString());JSONArray a=obj.getJSONArray("formats");java.util.LinkedHashMap<String,JSONObject> unique=new java.util.LinkedHashMap<>();for(int i=0;i<a.length();i++){JSONObject f=a.getJSONObject(i);String resolution=f.getString("label").split(" · ")[0];String key=resolution.contains(" × ")?resolution.substring(resolution.indexOf(" × ")+3)+"p":resolution;JSONObject old=unique.get(key);if(old==null||rankFormat(f)>rankFormat(old))unique.put(key,f);}ArrayList<String> labels=new ArrayList<>(),keys=new ArrayList<>(),kinds=new ArrayList<>();ArrayList<Long> estimates=new ArrayList<>();for(JSONObject f:unique.values()){long bytes=Math.max(0,f.optLong("size",0));String kind=ByteFormat.kind(f.optString("sizeKind"),bytes);labels.add(ByteFormat.label(f.getString("label").replace(" · объединение","").replace(" · проверка дорожек",""),bytes,kind));keys.add(f.getString("id"));estimates.add(bytes);kinds.add(kind);}if(keys.isEmpty())throw new IOException("Доступные форматы не найдены");
- runOnUiThread(()->{if(isDestroyed()||isFinishing()||generation!=searchGeneration)return;setBusy(false);if(cancelledGeneration==generation){emptyResult();return;}result.removeAllViews();result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);ids.addAll(keys);sizes.addAll(estimates);sizeKinds.addAll(kinds);inspected=u;videoTitle=obj.optString("title","Видео");inspectedVideoId=obj.optString("videoId");status.setText("Видео найдено");status.setTextColor(0xff80b82d);result.addView(status);ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.FIT_CENTER);cover.setVisibility(View.GONE);result.addView(cover,new LinearLayout.LayoutParams(-1,dp(150)));String thumbnail=obj.optString("thumbnail","");if(thumbnail.startsWith("https://"))new Thread(()->{try{java.net.URLConnection conn=new java.net.URL(thumbnail).openConnection();conn.setConnectTimeout(5000);conn.setReadTimeout(5000);try(InputStream in=conn.getInputStream()){android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeStream(in);runOnUiThread(()->{if(bitmap!=null&&generation==searchGeneration&&u.equals(inspected)&&!isDestroyed()){cover.setImageBitmap(bitmap);cover.setVisibility(View.VISIBLE);}});}}catch(Exception ignored){}}).start();TextView videoName=text(videoTitle,18);videoName.setTypeface(null,1);videoName.setPadding(0,dp(12),0,dp(8));result.addView(videoName);int seconds=obj.optInt("duration",0);if(seconds>0)result.addView(text("Продолжительность: "+(seconds/60)+" мин "+(seconds%60)+" с",14));TextView qualityTitle=text("Качество видео",16);qualityTitle.setPadding(0,dp(16),0,dp(8));result.addView(qualityTitle);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));result.addView(quality);LinearLayout.LayoutParams downloadParams=new LinearLayout.LayoutParams(-1,-2);downloadParams.topMargin=dp(12);result.addView(download,downloadParams);});
- }catch(Exception e){if(cancelledGeneration!=generation)logSearchError(u,searchCallback.searchError,false);runOnUiThread(()->{if(isDestroyed()||generation!=searchGeneration)return;setBusy(false);emptyResult();if(cancelledGeneration==generation)return;result.removeAllViews();lastError=android.util.Log.getStackTraceString(e);status.setTextColor(0xffe17878);status.setText("Не удалось найти видео\n"+SearchDiagnostics.message(searchCallback.searchError));result.addView(status);Button retry=new Button(this);retry.setText("Повторить поиск");retry.setOnClickListener(v->lookup());result.addView(retry);});}finally{handler.post(()->DownloadService.endSearch(getApplicationContext()));}}).start();}
+ private void searchError(String reason,boolean retry){
+  emptyResult();result.removeAllViews();status.setTextColor(0xffe17878);status.setText("Не удалось найти видео\n"+SearchDiagnostics.message(reason));result.addView(status);
+  if(retry){Button button=new Button(this);button.setText("Повторить поиск");button.setOnClickListener(v->lookup());result.addView(button);}
+ }
+ void lookup(){
+  if(busy)return;String u=url.getText().toString().trim();String reject=SearchDiagnostics.preflight(u);
+  if(!reject.isEmpty()){logSearchError(u,reject,false,0,0);searchError(reject,false);return;}
+  emptyResult();result.removeAllViews();setBusy(true);final int generation=beginSearch(false,1);final long deadline=SearchGate.deadline(android.os.SystemClock.elapsedRealtime());
+  status.setTextColor(0xffeeeeee);status.setText("Поиск видео…");details.setText("Получение информации и доступных форматов");result.addView(progress,new LinearLayout.LayoutParams(dp(48),dp(48)));result.addView(status);result.addView(details);result.addView(cancel);((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(url.getWindowToken(),0);url.clearFocus();
+  if(DownloadService.active)details.setText("Ожидание остановки текущей загрузки…");
+  new Thread(()->{
+   long started=android.os.SystemClock.elapsedRealtime();
+   try{
+    awaitSearchIdle(generation,deadline);
+    JSONObject obj=SearchClient.inspect(this,u,6,deadline,()->searchCancelled(generation),n->{if(!searchCancelled(generation))details.setText("Получение информации: попытка "+n+" из 3");});
+    JSONArray a=obj.getJSONArray("formats");java.util.LinkedHashMap<String,JSONObject> unique=new java.util.LinkedHashMap<>();for(int i=0;i<a.length();i++){JSONObject f=a.getJSONObject(i);String resolution=f.getString("label").split(" · ")[0];String key=resolution.contains(" × ")?resolution.substring(resolution.indexOf(" × ")+3)+"p":resolution;JSONObject old=unique.get(key);if(old==null||rankFormat(f)>rankFormat(old))unique.put(key,f);}ArrayList<String> labels=new ArrayList<>(),keys=new ArrayList<>(),kinds=new ArrayList<>();ArrayList<Long> estimates=new ArrayList<>();for(JSONObject f:unique.values()){long bytes=Math.max(0,f.optLong("size",0));String kind=ByteFormat.kind(f.optString("sizeKind"),bytes);labels.add(ByteFormat.label(f.getString("label").replace(" · объединение","").replace(" · проверка дорожек",""),bytes,kind));keys.add(f.getString("id"));estimates.add(bytes);kinds.add(kind);}if(keys.isEmpty())throw new SearchClient.Failure("no_formats");
+
+ runOnUiThread(()->{if(!searchGate.owns(generation))return;try{if(isDestroyed()||isFinishing()||searchCancelled(generation))return;setBusy(false);result.removeAllViews();result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);ids.addAll(keys);sizes.addAll(estimates);sizeKinds.addAll(kinds);inspected=u;videoTitle=obj.optString("title","Видео");inspectedVideoId=obj.optString("videoId");status.setText("Видео найдено");status.setTextColor(0xff80b82d);result.addView(status);ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.FIT_CENTER);cover.setVisibility(View.GONE);result.addView(cover,new LinearLayout.LayoutParams(-1,dp(150)));String thumbnail=obj.optString("thumbnail","");if(thumbnail.startsWith("https://"))new Thread(()->{try{java.net.URLConnection conn=new java.net.URL(thumbnail).openConnection();conn.setConnectTimeout(5000);conn.setReadTimeout(5000);try(InputStream in=conn.getInputStream()){android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeStream(in);runOnUiThread(()->{if(bitmap!=null&&generation==searchGeneration&&u.equals(inspected)&&!isDestroyed()){cover.setImageBitmap(bitmap);cover.setVisibility(View.VISIBLE);}});}}catch(Exception ignored){}}).start();TextView videoName=text(videoTitle,18);videoName.setTypeface(null,1);videoName.setPadding(0,dp(12),0,dp(8));result.addView(videoName);int seconds=obj.optInt("duration",0);if(seconds>0)result.addView(text("Продолжительность: "+(seconds/60)+" мин "+(seconds%60)+" с",14));TextView qualityTitle=text("Качество видео",16);qualityTitle.setPadding(0,dp(16),0,dp(8));result.addView(qualityTitle);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));result.addView(quality);LinearLayout.LayoutParams downloadParams=new LinearLayout.LayoutParams(-1,-2);downloadParams.topMargin=dp(12);result.addView(download,downloadParams);}catch(RuntimeException e){setBusy(false);searchError("extractor_error",true);logSearchError(u,"extractor_error",false,android.os.SystemClock.elapsedRealtime()-started,0);}finally{finishSearch(generation,"complete");}});
+   }catch(Exception e){
+    String reason=searchReason(e);if(!searchCancelled(generation))logSearchError(u,reason,false,android.os.SystemClock.elapsedRealtime()-started,0);
+    handler.post(()->{if(!searchGate.owns(generation))return;try{
+     if(isDestroyed()||isFinishing()||searchCancelled(generation))return;
+     setBusy(false);lastError="Поиск: "+reason;searchError(reason,!reason.equals("collection")&&!reason.equals("unsupported"));
+    }finally{finishSearch(generation,reason);}});
+   }
+  },"vidlode-single-search").start();
+ }
  Button clear; long seen=-1; boolean attached=false; final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
  final Runnable tick=new Runnable(){public void run(){sync();refreshManager();checkFolderDialog();handler.postDelayed(this,history&&!settings&&!adding?1000:300);}};
  @Override protected void onStart(){super.onStart();activityStarted=true;checkStartupFolder();handler.removeCallbacks(tick);handler.post(tick);}
- @Override protected void onDestroy(){cancelledGeneration=searchGeneration;if(library!=null)library.close();super.onDestroy();}
+ @Override protected void onDestroy(){cancelledGeneration=searchGeneration;finishSearch(searchGeneration,"destroyed");if(library!=null)library.close();super.onDestroy();}
  @Override protected void onStop(){activityStarted=false;handler.removeCallbacks(tick);if(library!=null)library.setVisible(false);super.onStop();}
  void sync(){boolean running=DownloadService.active;if(!running&&QueueStore.jobs(this).isEmpty()&&QueueStore.paused(this))QueueStore.resume(this);if(DownloadService.generation!=seen){seen=DownloadService.generation;lastError="";}if(!DownloadService.errorLog.isEmpty())lastError=DownloadService.errorLog;}
  String retryRecordId="", inspectedVideoId="";
@@ -242,34 +290,47 @@ public class MainActivity extends Activity {
   d.getButton(-1).setOnClickListener(v->{ArrayList<String> links=QueueControls.links(input.getText().toString());if(!QueueControls.batchAllowed(links.size())){updateCount.run();return;}String selectedCategory;try{selectedCategory=HistoryStore.lastCategory(this);}catch(RuntimeException e){Toast.makeText(this,"Не удалось прочитать категории",Toast.LENGTH_LONG).show();return;}d.dismiss();batchLookup(links,selectedCategory);});
  }
  void batchLookup(ArrayList<String> links,String selectedCategory){
-  if(busy)return;setBusy(true);final int generation=++searchGeneration;
+  if(busy)return;setBusy(true);final int generation=beginSearch(true,links.size());
   final android.app.AlertDialog progressDialog=dialog().setTitle("Пакетный поиск").setMessage("Подготовка…").setNegativeButton("Отменить",null).setCancelable(false).create();
-  progressDialog.show();progressDialog.getButton(-2).setOnClickListener(v->{cancelledGeneration=generation;progressDialog.setMessage("Отмена поиска…");progressDialog.getButton(-2).setEnabled(false);});
-  DownloadService.beginSearch();
+  activeSearchDialog=progressDialog;progressDialog.show();progressDialog.getButton(-2).setOnClickListener(v->cancelSearch(generation));
   new Thread(()->{
-   ArrayList<QueueStore.Job> found=new ArrayList<>();int failed=0;
+   ArrayList<QueueStore.Job> found=new ArrayList<>();java.util.LinkedHashMap<String,Integer> failures=new java.util.LinkedHashMap<>();ArrayList<String> failedItems=new ArrayList<>();String terminal="success";
    try{
-    while(DownloadService.active&&cancelledGeneration!=generation)Thread.sleep(100);
-    for(int i=0;i<links.size()&&cancelledGeneration!=generation;i++){
-     final int position=i+1;runOnUiThread(()->{if(!isDestroyed()&&cancelledGeneration!=generation)progressDialog.setMessage("Обработка "+position+" из "+links.size());});
-     String u=links.get(i);Callback batchCallback=new Callback(generation);
+    if(links.stream().anyMatch(link->SearchDiagnostics.preflight(link).isEmpty()))awaitSearchIdle(generation,SearchGate.deadline(android.os.SystemClock.elapsedRealtime()));
+    for(int i=0;i<links.size()&&!searchCancelled(generation);i++){
+     final int position=i+1;long started=android.os.SystemClock.elapsedRealtime();String u=links.get(i);
+     handler.post(()->{if(!isDestroyed()&&!searchCancelled(generation))progressDialog.setMessage("Обработка "+position+" из "+links.size());});
      try{
-      JSONObject info=new JSONObject(Python.getInstance().getModule("downloader").callAttr("inspect",u,batchCallback,1).toString());JSONArray fs=info.getJSONArray("formats");if(fs.length()==0)throw new IOException("Нет форматов");JSONObject format=fs.getJSONObject(0);
+      JSONObject info=SearchClient.inspect(this,u,1,SearchGate.deadline(started),()->searchCancelled(generation),n->{if(!searchCancelled(generation))progressDialog.setMessage("Обработка "+position+" из "+links.size()+" · попытка "+n+" из 3");});
+      if(searchCancelled(generation))break;
+      JSONArray fs=info.getJSONArray("formats");if(fs.length()==0)throw new SearchClient.Failure("no_formats");JSONObject format=fs.getJSONObject(0);
       QueueStore.Job job=new QueueStore.Job(u,format.getString("id"),format.getString("label"),info.optString("title","Видео"));job.videoId=info.optString("videoId");job.estimatedBytes=Math.max(0,format.optLong("size",0));job.sizeKind=ByteFormat.kind(format.optString("sizeKind"),job.estimatedBytes);job.categoryId=selectedCategory;found.add(job);
-     }catch(Exception e){if(cancelledGeneration!=generation)logSearchError(u,batchCallback.searchError,true);failed++;}
+     }catch(Exception e){if(searchCancelled(generation))break;String reason=searchReason(e);failures.merge(reason,1,Integer::sum);failedItems.add("№ "+position+" · "+SearchDiagnostics.sourceUrl(u)+" / "+SearchDiagnostics.routeUrl(u)+" — "+SearchDiagnostics.message(reason));logSearchError(u,reason,true,android.os.SystemClock.elapsedRealtime()-started,position);}
     }
-   }catch(InterruptedException e){Thread.currentThread().interrupt();cancelledGeneration=generation;}
+   }catch(Exception e){terminal=searchReason(e);}
    finally{
-    final int errors=failed;handler.post(()->{try{
-     if(isDestroyed()||isFinishing()||generation!=searchGeneration)return;setBusy(false);progressDialog.dismiss();
-     if(cancelledGeneration==generation){Toast.makeText(this,"Пакет отменён, задания не добавлены",Toast.LENGTH_SHORT).show();return;}
-     int added=0,duplicates=0;for(QueueStore.Job job:found){if(QueueStore.add(this,job))added++;else duplicates++;}
-     if(added>0&&!QueueStore.paused(this))startQueue();
-     Toast.makeText(this,"Добавлено: "+added+"; дубликаты: "+duplicates+"; ошибки: "+errors,Toast.LENGTH_LONG).show();showQueue();
-    }catch(Exception e){lastError=android.util.Log.getStackTraceString(e);Toast.makeText(this,"Ошибка пакетного добавления",Toast.LENGTH_LONG).show();}
-    finally{DownloadService.endSearch(getApplicationContext());}});
+    final String outcome=terminal;
+    handler.post(()->{
+     if(!searchGate.owns(generation))return;
+     try{
+      if(isDestroyed()||isFinishing()||searchCancelled(generation))return;
+      setBusy(false);activeSearchDialog=null;progressDialog.dismiss();
+      if(!outcome.equals("success")){Toast.makeText(this,SearchDiagnostics.message(outcome),Toast.LENGTH_LONG).show();return;}
+      int added=0,duplicates=0,errors=0;for(int n:failures.values())errors+=n;
+      for(QueueStore.Job job:found){if(QueueStore.add(this,job))added++;else duplicates++;}
+      if(added>0&&!QueueStore.paused(this))startQueue();
+      String summary="Добавлено: "+added+"; дубликаты: "+duplicates+"; ошибки: "+errors;
+      showQueue();
+      if(errors>0){
+       StringBuilder report=new StringBuilder(summary);
+       for(String item:failedItems)report.append("\n\n").append(item);
+       dialog().setTitle("Результат пакетного поиска").setMessage(report.toString()).setPositiveButton("Закрыть",null).show();
+      }else Toast.makeText(this,summary,Toast.LENGTH_LONG).show();
+     }catch(Exception e){lastError=android.util.Log.getStackTraceString(e);Toast.makeText(this,"Ошибка пакетного добавления",Toast.LENGTH_LONG).show();}
+     finally{finishSearch(generation,outcome);}
+    });
    }
-  }).start();
+  },"vidlode-batch-search").start();
  }
 
  String queueFormatLabel(QueueStore.Job job){
