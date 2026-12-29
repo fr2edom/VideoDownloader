@@ -1,5 +1,6 @@
 """Size metadata and bounded, header-only direct-file probes. No media bytes are read."""
 import math
+from media_policy import native_selection
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlparse
@@ -71,7 +72,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def head_size(item, timeout, opener=None):
-    if item.get('has_drm') or item.get('ext') not in ('mp4', 'm4a') or item.get('protocol') not in ('http', 'https'):
+    if item.get('has_drm') or (item.get('ext') not in ('mp4', 'm4a') and native_selection(item) is None) or item.get('protocol') not in ('http', 'https'):
         return 0
     url = item.get('url') or ''
     try:
@@ -121,7 +122,7 @@ def enrich_direct_sizes(info, format_ids, cancelled, limit=6, budget=4.0, probe=
             continue
         seen.add(fid)
         f = by_id.get(fid)
-        if not f or f.get('has_drm') or f.get('protocol') not in ('http', 'https') or f.get('ext') not in ('mp4', 'm4a') or stream_size_info(f, info.get('duration'))[0]:
+        if not f or f.get('has_drm') or f.get('protocol') not in ('http', 'https') or (f.get('ext') not in ('mp4', 'm4a') and native_selection(f) is None) or stream_size_info(f, info.get('duration'))[0]:
             continue
         limit -= 1
         try:

@@ -11,7 +11,7 @@ final class SearchDiagnostics {
    case "unsupported":case "no_formats":case "incompatible_formats":case "collection":
    case "dns":case "timeout":case "transient":case "permanent":case "cancelled":case "invalid":
    case "extractor_metadata":case "extractor_error":case "protected":case "worker_exit":
-   case "queue_busy":return value;
+   case "queue_busy":case "no_full_video":return value;
    default:return "unknown";
   }
  }
@@ -75,7 +75,8 @@ final class SearchDiagnostics {
    case "collection":return "Это канал, профиль, плейлист или подборка. Сейчас выберите ссылку на отдельное видео.";
    case "unsupported":return "Этот формат ссылки не распознан. Откройте само видео и скопируйте его ссылку.";
    case "no_formats":return "Источник не вернул доступных форматов видео.";
-   case "incompatible_formats":return "Видео найдено, но нет формата, совместимого с текущей поддержкой MP4.";
+   case "incompatible_formats":return "Медиа найдено, но нет доступного поддерживаемого формата.";
+   case "no_full_video":return "Нет видео со звуком для пакетного добавления. Проверьте форматы отдельно.";
    case "protected":return "Источник сообщил о защите видео. Скачивание недоступно.";
    case "dns":return "Не удалось определить адрес сервера (DNS). Проверьте подключение и повторите поиск.";
    case "timeout":return "Истекло время поиска (до 60 с на одну ссылку). Повторите позже.";

@@ -8,7 +8,8 @@ from contextlib import nullcontext
 from live_rate import LiveRate, native_rate_scope
 from recovery import classify, search_failure
 from search_policy import SearchBudget, SearchRejected, reject_collection
-from size_policy import stream_size_info, combined_size, enrich_direct_sizes
+from size_policy import stream_size_info, combined_size, enrich_direct_sizes, positive
+from media_policy import native_selection, parse_selection, codec
 
 def validate(url):
     p = urlparse(url)
@@ -202,7 +203,7 @@ def format_size(value):
     return (('%.2f' if index else '%.0f') % value) + ' ' + units[index]
 
 
-def formats(info):
+def legacy_formats(info):
     fs = [f for f in info.get('formats', []) if not f.get('has_drm') and f.get('url')]
     audio = [f for f in fs if f.get('vcodec') == 'none' and str(f.get('acodec','')).startswith(('mp4a','aac')) and f.get('ext') in ('m4a','mp4')]
     audio.sort(key=lambda f:f.get('abr') or f.get('tbr') or 0, reverse=True)
@@ -230,6 +231,42 @@ def formats(info):
         return sorted(result,key=lambda x:(order.get(json.loads(x[0])[0],0),x[2],x[3]),reverse=True)
     return sorted(result,key=lambda x:(x[2],x[3]),reverse=True)
 
+def formats(info):
+    result = legacy_formats(info)
+    # Live sources retain the existing policy; do not introduce new
+    # unbounded recordings through a native-only choice.
+    if info.get('is_live') or info.get('live_status') == 'is_live':
+        return result
+    groups = {'av': [], 'video': [], 'audio': []}
+    seen = set()
+    from collections import Counter
+    counts = Counter(f.get("format_id") for f in info.get("formats", []) if isinstance(f.get("format_id"), str))
+    for f in info.get('formats', []):
+        key = native_selection(f)
+        if key is None or key in seen or counts[f["format_id"]] != 1:
+            continue
+        seen.add(key)
+        _, _, ext, kind = parse_selection(key)
+        height = positive(f.get('height'))
+        width = positive(f.get('width'))
+        rate = positive(f.get('tbr')) or positive(f.get('abr')) or positive(f.get('vbr'))
+        resolution = (str(int(width))+' × '+str(int(height))) if width and height else str(int(height))+'p' if height else 'Видео'
+        label = ('Только звук' if kind == 'audio' else resolution) + ' · ' + ext.upper()
+        if kind == 'video':
+            label += ' · Без звука'
+        for c in (codec(f.get('vcodec')), codec(f.get('acodec'))):
+            if c != 'none':
+                label += ' · ' + c
+        if rate:
+            label += ' · '+str(round(rate))+' кбит/с'
+        size, size_kind = combined_size(f, None, info.get('duration'))
+        label += ' · ' + (('≈ ' if size_kind != 'exact' else '') + format_size(size) if size else 'Размер неизвестен')
+        groups[kind].append((key, label, height, rate))
+    for kind in ('av', 'video', 'audio'):
+        result.extend(sorted(groups[kind], key=lambda x:(x[2], x[3]), reverse=True))
+    return result
+
+
 def find_format(info, fid):
     return next((f for f in info.get('formats', []) if fid and f.get('format_id') == fid), None)
 
@@ -239,7 +276,7 @@ def stream_size(info, fid):
 
 
 def selected_size_info(info, fmt):
-    v, a = json.loads(fmt)
+    v, a, _, _ = parse_selection(fmt)
     video, audio = find_format(info, v), find_format(info, a)
     if not video or (a and not audio):
         return 0, 'unknown'
@@ -270,14 +307,15 @@ def _inspect(url, callback=None, size_probe_limit=6):
         # A package automatically chooses the highest quality; do not spend
         # extra probe time on its other alternatives.
         candidates = fs[:1] if size_probe_limit==1 else fs
-        enrich_direct_sizes(info, [fid for f in candidates for fid in json.loads(f[0])],
+        enrich_direct_sizes(info, [fid for f in candidates for fid in json.loads(f[0])[:2]],
                             lambda: bool(callback and callback.cancelled()), limit=min(6, max(0, int(size_probe_limit))))
         budget.check()
         fs = formats(info)
     result=[]
     for f in fs:
         size, kind = selected_size_info(info, f[0])
-        result.append({'id':f[0],'label':f[1],'size':size,'sizeKind':kind})
+        _, _, ext, media_kind = parse_selection(f[0])
+        result.append({'id':f[0],'label':f[1],'size':size,'sizeKind':kind,'extension':ext,'kind':media_kind,'native':len(json.loads(f[0])) == 4})
     return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':result},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):
@@ -285,7 +323,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     info = extract(url, callback)
     check_cancelled(callback)
     if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
-    video,audio=json.loads(fmt)
+    video,audio,extension,media_kind=parse_selection(fmt)
     callback.configure(bool(audio),stream_size(info,video),stream_size(info,audio))
     def fetch(fid, stage, template):
         selected = next(f for f in info['formats'] if f['format_id'] == fid)
@@ -296,7 +334,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                 total=d.get('total_bytes') or d.get('total_bytes_estimate') or 0
                 fraction=min(1,d.get('downloaded_bytes',0)/total) if total else 0
                 n=int((stage+fraction)*45) if audio else int(fraction*100)
-                callback.report(n, float(d.get('speed') or 0), int(d.get('eta') if d.get('eta') is not None else -1), int(d.get('downloaded_bytes') or 0), int(total), 'Видео' if stage == 0 else 'Звук')
+                callback.report(n, float(d.get('speed') or 0), int(d.get('eta') if d.get('eta') is not None else -1), int(d.get('downloaded_bytes') or 0), int(total), 'Звук' if stage == 1 or media_kind == 'audio' else 'Видео')
         # HLS manifest requests can fail before yt-dlp's fragment retries start.
         # Retry the same selected representation and output template; do not
         # substitute formats/CDNs or delete existing partial files.
@@ -313,7 +351,10 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                     opts.update(buffersize=64*1024, noresizebuffer=True, concurrent_fragment_downloads=1, hls_prefer_native=True)
                 scope = native_rate_scope(LiveRate(callback)) if live_rate else nullcontext()
                 with scope, yt_dlp.YoutubeDL(opts) as y:
-                    result=y.process_ie_result(copy.deepcopy(info), download=True)
+                    source=copy.deepcopy(info)
+                    if len(json.loads(fmt)) == 4:
+                        source['formats']=[copy.deepcopy(selected)]
+                    result=y.process_ie_result(source, download=True)
                     if callback.cancelled():
                         raise RuntimeError('Загрузка отменена')
                     filename = y.prepare_filename(result)
@@ -331,7 +372,9 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                 # Short polling keeps cancellation responsive during backoff.
                 cancel_sleep((2, 5)[attempt], callback)
                 notify_retry(callback)
-    v=fetch(video,0,'video.%(ext)s')
+    v=fetch(video,0,('audio' if media_kind == 'audio' else 'video')+'.%(ext)s')
+    if not audio and (not os.path.isfile(v) or os.path.splitext(v)[1].lower() != '.'+extension):
+        raise ValueError('Полученный файл не соответствует выбранному формату')
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
     if callback.cancelled(): raise RuntimeError('Загрузка отменена')

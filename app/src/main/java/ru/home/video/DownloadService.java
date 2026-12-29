@@ -344,10 +344,10 @@ public class DownloadService extends Service {
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(this);if(workers.size()==0)stopIdle();}
  }
  public final class Callback {
-  private final Worker w;private long lastCheckpoint;
+  private final Worker w;private long lastCheckpoint;private boolean paired;
   Callback(Worker w){this.w=w;}
   private void checkpoint(boolean force){long now=SystemClock.elapsedRealtime();if(force||now-lastCheckpoint>=5000){lastCheckpoint=now;MetricsStore.save(DownloadService.this,w.job.taskId,w.stats,now,false);}}
-  public void configure(boolean paired,long video,long audio){w.stats.configure(paired,video,audio);checkpoint(true);}
+  public void configure(boolean paired,long video,long audio){this.paired=paired;w.stats.configure(paired,video,audio);checkpoint(true);}
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
   public void retry(){if(w.cancelled)return;w.stats.retry();w.stats.event(System.currentTimeMillis(),"Повторная попытка скачивания");w.beat("retry");checkpoint(true);}
@@ -358,7 +358,7 @@ public class DownloadService extends Service {
   public void attempt(int n){if(w.cancelled)return;w.beat("formats");w.detail="Получение форматов: попытка "+n+" из 6";logWorker(w,"extract attempt "+n);}
   public void report(int n,double speed,int eta,long bytes,long total,String stage){
    if(w.cancelled)return;long now=SystemClock.elapsedRealtime();w.beat("transfer");
-   w.stats.sample("Звук".equals(stage)?1:0,bytes,total,speed,eta,now);checkpoint(false);
+   w.stats.sample(paired&&"Звук".equals(stage)?1:0,bytes,total,speed,eta,now);checkpoint(false);
    DownloadMetrics.Snapshot m=w.stats.snapshot(now);w.percent=Math.min(99,Math.max(0,m.percent()));w.unknown=m.total<=0;
    int remaining=m.remaining()>=0&&m.speed>0?(int)Math.min(Integer.MAX_VALUE,m.remaining()/m.speed):-1;
    w.detail=(m.total>0?w.percent+"% · ":"")+ByteFormat.size(m.loaded)+" / "+(m.total>0?ByteFormat.size(m.total):"?")+" · "+ByteFormat.rate(m.speed)+(remaining>=0?" · осталось: "+remaining+" с":"");
@@ -382,11 +382,11 @@ public class DownloadService extends Service {
    while(e.getSampleTime()>=0){if(w.cancelled)throw new IOException("Загрузка отменена");w.beat("merge");long size=e.getSampleSize();if(size>32L*1024*1024)throw new IOException("Слишком большой медиасэмпл");if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);buf.clear();int n=e.readSampleData(buf,0);if(n<0)break;bi.set(0,n,e.getSampleTime(),(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);m.writeSampleData(track,buf,bi);e.advance();}
   }
  }
- private void verifyTracks(File f) throws IOException{
+ private void verifyTracks(File f,MediaSpec spec) throws IOException{
   android.media.MediaExtractor e=new android.media.MediaExtractor();
   try{e.setDataSource(f.getAbsolutePath());boolean video=false,audio=false;
    for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null){video|=mime.startsWith("video/");audio|=mime.startsWith("audio/");}}
-   if(!video||!audio)throw new IOException("В скачанном файле отсутствует видео или звук");
+   if(!spec.accepts(video,audio))throw new IOException("Дорожки не соответствуют выбранному формату");
   }finally{e.release();}
  }
  private void checkDestinationSpace(String folder,File source) throws IOException {
@@ -401,28 +401,37 @@ public class DownloadService extends Service {
  }
  private void work(Worker w){
   QueueStore.Job j=w.job;String folder=j.folder;
-  String name=j.title.replaceAll("[\\p{Cntrl}/]","_").replace((char)92,'_').replaceFirst("(?i)(\\.mp4)+$","");
-  if(name.isEmpty())name="Видео";if(name.length()>100)name=name.substring(0,100);final String outputName=name+".mp4";
   Uri dest=null;boolean published=false,folderFailure=false;
   try{
    if(w.cancelled)throw new IOException("Загрузка отменена");
+   org.json.JSONArray selection=new org.json.JSONArray(j.format);
+   MediaSpec spec;
+   if(selection.length()==2)spec=MediaSpec.legacy();
+   else if(selection.length()==4&&selection.isNull(1))spec=new MediaSpec(selection.getString(2),selection.getString(3));
+   else throw new IOException("Некорректный формат задания");
+   final String outputName=spec.outputName(j.title);
    try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
    if(w.cancelled)throw new IOException("Загрузка отменена");
    if(!w.dir.isDirectory()&&!w.dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");
    if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<RESERVE)throw new IOException("Мало места во внутренней памяти");
    File f=new File(Python.getInstance().getModule("downloader").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true).toString());
    if(w.cancelled)throw new IOException("Загрузка отменена");
-   w.beat("verify");verifyTracks(f);org.json.JSONObject fileMetadata=FileMetadata.read(this,Uri.fromFile(f));w.beat("publish_wait");w.detail="Ожидание сохранения";
+   w.beat("verify");
+   try{
+    if(!f.isFile()||f.length()==0||Files.isSymbolicLink(f.toPath())||!f.getCanonicalFile().getParentFile().equals(w.dir.getCanonicalFile())||!spec.matchesName(f.getName()))throw new IOException("Неверный выходной файл");
+    verifyTracks(f,spec);
+   }catch(Exception e){w.failure="Не удалось подтвердить дорожки или контейнер "+spec.extension.toUpperCase(Locale.ROOT)+" на этом устройстве; временный файл сохранён";throw e;}
+   org.json.JSONObject fileMetadata=FileMetadata.read(this,Uri.fromFile(f));w.beat("publish_wait");w.detail="Ожидание сохранения";
    acquirePublication(w,"publish_wait");try{
     if(w.cancelled)throw new IOException("Загрузка отменена");
     checkDestinationSpace(folder,f);w.beginPublishing();
     try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
-    ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,"video/mp4");cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");cv.put(MediaStore.Downloads.IS_PENDING,1);
-    dest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv):android.provider.DocumentsContract.createDocument(getContentResolver(),FolderAccess.document(folder),"video/mp4",outputName);
+    ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,spec.mime);cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");cv.put(MediaStore.Downloads.IS_PENDING,1);
+    dest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv):android.provider.DocumentsContract.createDocument(getContentResolver(),FolderAccess.document(folder),spec.mime,outputName);
     if(dest==null)throw new IOException("Не удалось создать файл");
     try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}
     if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);}
-    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId);
+    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId,spec,j.format);
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
    }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
@@ -432,7 +441,7 @@ public class DownloadService extends Service {
    if(!w.cancelled){
     errorLog=android.util.Log.getStackTraceString(e);
     if(!folderFailure&&RecoveryPolicy.networkPhase(w.phase)&&"transient".equals(w.failureKind))w.recoveryKind=networkReady?"transient":"network";
-    else{w.failure=folderFailure?"Папка недоступна":"permanent".equals(w.failureKind)?"Загрузка недоступна или отклонена сервером":"Ошибка загрузки; повторите задание";finishMessage(w.failure);}
+    else{if(folderFailure)w.failure="Папка недоступна";else if(w.failure.isEmpty())w.failure="permanent".equals(w.failureKind)?"Загрузка недоступна или отклонена сервером":"Ошибка загрузки; повторите задание";finishMessage(w.failure);}
    }
    logWorker(w,(w.cancelled?"worker cancelled ":"worker exception ")+e.getClass().getSimpleName());
   }finally{

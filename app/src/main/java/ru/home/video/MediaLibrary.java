@@ -26,7 +26,7 @@ import java.util.concurrent.*;
 
 /** Media library backed by the existing history; no network requests or broad storage permissions. */
 final class MediaLibrary {
- private static final String[] FILTERS={"Все видео","Избранное","Доступные","Недоступные"};
+ private static final String[] FILTERS={"Все медиа","Избранное","Доступные","Недоступные"};
  private static final String[] SORTS={"Сначала новые","Сначала старые","Название А–Я","Название Я–А","Размер по убыванию","Размер по возрастанию"};
  private static final int MAX_PENDING_THUMBS=6;
  private final MainActivity a;
@@ -185,7 +185,7 @@ final class MediaLibrary {
   filterButton.setText(filter==LibraryPolicy.ALL?"Вид":FILTERS[filter]);categoryButton.setText(formatCategory());
   empty.setText(invalidHistory?"Ошибка чтения истории":records.isEmpty()?"Нет завершённых загрузок":"Ничего не найдено");
   LibraryPolicy.Totals t=LibraryPolicy.totals(items);
-  a.queueSummary.setText("Видео: "+t.count+" · Избранное: "+t.favorites+(rows.size()!=t.count?" · Показано: "+rows.size():"")
+  a.queueSummary.setText("Медиа: "+t.count+" · Избранное: "+t.favorites+(rows.size()!=t.count?" · Показано: "+rows.size():"")
     +"\nДоступно: "+t.available+" · Недоступно: "+t.unavailable+(t.unknown>0?" · Проверка: "+t.unknown:"")
     +"\nРазмер доступных файлов: "+MainActivity.mb(t.availableBytes)+(t.unknownSize>0?" (без размера: "+t.unknownSize+")":"")
     +"\nПо записям: "+MainActivity.mb(t.recordedBytes));
@@ -207,13 +207,13 @@ final class MediaLibrary {
   String key="";
   Row(){
    super(MediaLibrary.this.a);setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);setPadding(a.dp(12),a.dp(8),a.dp(8),a.dp(8));setBackgroundColor(0xff191919);
-   cover=new ImageView(a);cover.setBackground(a.rounded(0xff292929));cover.setContentDescription("Миниатюра видео");addView(cover,new LinearLayout.LayoutParams(a.dp(108),a.dp(62)));
+   cover=new ImageView(a);cover.setBackground(a.rounded(0xff292929));cover.setContentDescription("Миниатюра медиа");addView(cover,new LinearLayout.LayoutParams(a.dp(108),a.dp(62)));
    LinearLayout body=new LinearLayout(a);body.setOrientation(VERTICAL);body.setPadding(a.dp(10),0,a.dp(4),0);addView(body,new LinearLayout.LayoutParams(0,-2,1));
    title=a.text("",15);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setTextColor(0xffeeeeee);body.addView(title);
    info=a.text("",12);info.setMaxLines(3);info.setEllipsize(android.text.TextUtils.TruncateAt.END);body.addView(info);
    LinearLayout right=new LinearLayout(a);right.setOrientation(VERTICAL);addView(right,new LinearLayout.LayoutParams(a.dp(44),-2));
    star=a.text("☆",23);star.setGravity(Gravity.CENTER);right.addView(star,new LinearLayout.LayoutParams(-1,a.dp(40)));
-   more=a.text("⋮",23);more.setGravity(Gravity.CENTER);more.setContentDescription("Управление видео");right.addView(more,new LinearLayout.LayoutParams(-1,a.dp(40)));
+   more=a.text("⋮",23);more.setGravity(Gravity.CENTER);more.setContentDescription("Управление файлом");right.addView(more,new LinearLayout.LayoutParams(-1,a.dp(40)));
    star.setOnClickListener(v->{Record r=currentByKey(key);if(r!=null)toggleFavorite(r);});
    more.setOnClickListener(v->{Record r=currentByKey(key);if(r!=null)recordMenu(r);});
    setOnClickListener(v->{Record r=currentByKey(key);if(r!=null)checkAction(r,0);});
@@ -238,6 +238,7 @@ final class MediaLibrary {
   Probe p=probes.get(r.key);Bitmap bitmap=covers.get(r.key);
   if(bitmap!=null&&p!=null&&p.state==LibraryPolicy.AVAILABLE){row.cover.setImageTintList(null);row.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);row.cover.setImageBitmap(bitmap);return;}
   row.cover.setScaleType(ImageView.ScaleType.CENTER_INSIDE);row.cover.setImageResource(R.drawable.ui_film);row.cover.setImageTintList(android.content.res.ColorStateList.valueOf(0xff777777));
+  if("audio".equals(r.j.optString("mediaKind"))){row.cover.setImageResource(android.R.drawable.ic_media_play);return;}
   if(p==null||p.state!=LibraryPolicy.AVAILABLE||!visible||closed||failed.contains(r.key)||pending.contains(r.key)||pending.size()>=MAX_PENDING_THUMBS)return;
   pending.add(r.key);
   CacheManager cache=CacheManager.get(a);long token=cache.generation();
@@ -312,7 +313,7 @@ final class MediaLibrary {
   a.dialog().setTitle(rename?"Переименовать":"Удалить категорию").setItems(names.toArray(new String[0]),(d,w)->{
    String name=names.get(w);
    if(rename)nameDialog(name,null);
-   else a.dialog().setTitle("Удалить категорию?").setMessage("«"+name+"» будет удалена. Видео и записи медиатеки останутся.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(q,x)->{
+   else a.dialog().setTitle("Удалить категорию?").setMessage("«"+name+"» будет удалена. Файлы и записи медиатеки останутся.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(q,x)->{
     try{HistoryStore.deleteCategory(a,name);if(name.equals(selectedCategory)){selectedCategory=null;saveCategoryFilter();}refreshFromStore();}catch(RuntimeException e){toast("Не удалось удалить категорию");}
    }).show();
   }).setNegativeButton("Отмена",null).show();
@@ -332,17 +333,17 @@ final class MediaLibrary {
  private void assignCategory(Record r){
   ArrayList<String> names=categories();ArrayList<String> labels=new ArrayList<>();labels.add("Без категории");labels.addAll(names);labels.add("Создать и назначить…");
   int index=r.category.isEmpty()?0:names.indexOf(r.category)+1;
-  a.dialog().setTitle("Категория видео").setSingleChoiceItems(labels.toArray(new String[0]),index,(d,w)->{
+  a.dialog().setTitle("Категория файла").setSingleChoiceItems(labels.toArray(new String[0]),index,(d,w)->{
    d.dismiss();if(w==labels.size()-1){nameDialog(null,r);return;}
    try{if(!HistoryStore.assignCategory(a,r.id,w==0?"":names.get(w-1)))toast("Запись больше недоступна");refreshFromStore();}catch(RuntimeException e){toast("Не удалось изменить категорию");}
   }).setNegativeButton("Отмена",null).show();
  }
  private void toggleFavorite(Record r){try{if(!HistoryStore.toggleFavorite(a,r.id))toast("Запись больше недоступна");refreshFromStore();}catch(RuntimeException e){toast("Не удалось сохранить избранное");}}
  private void recordMenu(Record r){
-  ArrayList<String> labels=new ArrayList<>(Arrays.asList("Открыть видео","Поделиться файлом","Информация о файле",r.favorite?"Убрать из избранного":"Добавить в избранное","Категория","Статистика загрузки"));
+  ArrayList<String> labels=new ArrayList<>(Arrays.asList("Открыть файл","Поделиться файлом","Информация о файле",r.favorite?"Убрать из избранного":"Добавить в избранное","Категория","Статистика загрузки"));
   Probe p=probes.get(r.key);boolean retry=p!=null&&p.state==LibraryPolicy.UNAVAILABLE&&!r.j.optString("url").isEmpty();
   if(retry)labels.add("Скачать повторно");labels.add("Убрать из медиатеки");
-  a.dialog().setTitle("Управление видео").setItems(labels.toArray(new String[0]),(d,w)->{
+  a.dialog().setTitle("Управление файлом").setItems(labels.toArray(new String[0]),(d,w)->{
    if(!current(r)){toast("Запись изменилась");return;}
    switch(w){case 0:checkAction(r,0);break;case 1:checkAction(r,1);break;case 2:details(r);break;case 3:toggleFavorite(r);break;case 4:assignCategory(r);break;case 5:a.showHistoryMetrics(r.j);break;case 6:if(retry)retryMissing(r);else remove(r);break;default:remove(r);}
   }).setNegativeButton("Отмена",null).show();
@@ -356,7 +357,7 @@ final class MediaLibrary {
   });});
  }
  private void remove(Record r){
-  a.dialog().setTitle("Убрать из медиатеки?").setMessage("Запись будет удалена. Сам видеофайл останется в папке сохранения.").setNegativeButton("Отмена",null).setPositiveButton("Убрать",(d,w)->{
+  a.dialog().setTitle("Убрать из медиатеки?").setMessage("Запись будет удалена. Сам файл останется в папке сохранения.").setNegativeButton("Отмена",null).setPositiveButton("Убрать",(d,w)->{
    if(!current(r)){toast("Запись изменилась");return;}
    try{HistoryStore.remove(a,r.id);refreshFromStore();}catch(RuntimeException e){toast("Не удалось удалить запись");}
   }).show();
@@ -393,7 +394,7 @@ final class MediaLibrary {
     Bitmap preview=covers.get(r.key);if(preview!=null){ImageView image=new ImageView(a);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setImageBitmap(preview);panel.addView(image,new LinearLayout.LayoutParams(-1,a.dp(150)));}
     addDetail(panel,"Название",r.title);addDetail(panel,"Состояние",state(p));addDetail(panel,"Размер",size(r,p));addDetail(panel,"Дата загрузки",date(r));
     addDetail(panel,"Источник",r.source.isEmpty()?"—":r.source);addDetail(panel,"Категория",r.category.isEmpty()?"Без категории":r.category);addDetail(panel,"Избранное",r.favorite?"Да":"Нет");
-    addDetail(panel,"Длительность видео",duration(meta[0]));String resolution=meta[1]!=null&&meta[2]!=null?meta[1]+" × "+meta[2]+("90".equals(meta[4])||"270".equals(meta[4])?" · поворот "+meta[4]+"°":""):"—";
+    addDetail(panel,"Длительность медиа",duration(meta[0]));String resolution=meta[1]!=null&&meta[2]!=null?meta[1]+" × "+meta[2]+("90".equals(meta[4])||"270".equals(meta[4])?" · поворот "+meta[4]+"°":""):"—";
     addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));addDetail(panel,"Время загрузки",r.j.optString("duration","—"));
     ScrollView scroll=new ScrollView(a);scroll.addView(panel);a.dialog().setTitle("Информация о файле").setView(scroll).setPositiveButton("Закрыть",null).show();
    });
