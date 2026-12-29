@@ -25,6 +25,19 @@ public final class QueueControlsTest {
   ok("active excluded from waiting",!QueueControls.visible(2,true,false,false));
   eq("batch unique",2,QueueControls.links("https://a\nhttps://b\nhttps://a").size());
   eq("batch blank",0,QueueControls.links(" \n ").size());
-  System.out.println("Queue controls: "+passed+"/21");
+  ok("empty batch disabled",!QueueControls.batchAllowed(0));
+  ok("one link enabled",QueueControls.batchAllowed(1));
+  ok("twenty links enabled",QueueControls.batchAllowed(20));
+  ok("twenty-one links disabled",!QueueControls.batchAllowed(21));
+  eq("link limit",20,QueueControls.MAX_BATCH_LINKS);
+  StringBuilder batch=new StringBuilder();for(int i=1;i<=20;i++)batch.append("https://example.test/video/long-link-").append(i).append("\r\n");
+  eq("20 pasted links retained",20,QueueControls.links(batch.toString()).size());
+  batch.append("https://example.test/video/long-link-1\n");
+  eq("duplicate does not increase processing count",20,QueueControls.links(batch.toString()).size());
+  batch.append("https://example.test/video/long-link-21");
+  eq("over limit does not truncate",21,QueueControls.links(batch.toString()).size());
+  ok("count matches actual unique list",QueueControls.batchCountLabel(20).equals("Уникальных ссылок: 20 / 20"));
+  ok("overflow count warns",QueueControls.batchCountLabel(21).contains("21 / 20 — удалите лишние"));
+  System.out.println("Queue controls: "+passed+"/31");
  }
 }
