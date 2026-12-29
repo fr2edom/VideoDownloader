@@ -35,7 +35,7 @@ final class StatsScreen {
   ScrollView scroll=new ScrollView(a);body=new LinearLayout(a);body.setOrientation(1);body.setPadding(a.dp(18),a.dp(12),a.dp(18),a.dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   dialog.setContentView(root);dialog.show();dialog.getWindow().setLayout(-1,-1);root.requestApplyInsets();
   if(record!=null){
-   JSONObject saved=record.optJSONObject("fileMetadata");if(saved!=null)metadata=saved;
+   JSONObject saved=record.optJSONObject("fileMetadata");if(saved!=null&&saved.length()>0)metadata=saved;
    else if(!record.optString("uri").isEmpty()){
     metadataLoading=true;new Thread(()->{
      JSONObject m=FileMetadata.read(a,Uri.parse(record.optString("uri")));a.runOnUiThread(()->{metadata=m;metadataLoading=false;if(dialog.isShowing())refresh();});

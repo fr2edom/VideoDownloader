@@ -11,7 +11,7 @@ final class DownloadTimeline {
  final ArrayList<Event> events=new ArrayList<>();
  final long[] durations=new long[STATES.length];
  long added,firstStart,finished,since,interval=1000,pauses,resumes,disconnects,eventCount;
- boolean partial;
+ boolean partial,sessionOpen;
  String state="unknown",transport="",priority="";
  int global=-1,individual=-1;
  boolean present(){return since>0||added>0||firstStart>0;}
@@ -20,9 +20,9 @@ final class DownloadTimeline {
   event(now,newJob?"Добавлено в очередь":"Начало расширенного учёта (неполная история)");
  }
  private int index(String s){for(int i=0;i<STATES.length;i++)if(STATES[i].equals(s))return i;return 0;}
- boolean active(){int i=index(state);return i>=3&&i<=7;}
+ boolean active(){int i=index(state);return sessionOpen||i>=3&&i<=7;}
  void recover(long now){
-  if(active()){partial=true;state="unknown";since=now;event(now,"Предыдущая сессия прервана; интервал неизвестен");}
+  if(active()){sessionOpen=false;partial=true;state="unknown";since=now;event(now,"Предыдущая сессия прервана; интервал неизвестен");}
  }
  long duration(String s,long now){int i=index(s);return durations[i]+(state.equals(s)&&since>0?Math.max(0,now-since):0);}
  void transition(String next,long now){
@@ -39,9 +39,11 @@ final class DownloadTimeline {
   if(!next.equals("transfer")&&!points.isEmpty())point(now,0,true);
  }
  void startSession(long now){
+  sessionOpen=true;
   if(firstStart==0)firstStart=now;else{resumes++;event(now,"Возобновление рабочей сессии");}
   transition("formats",now);
  }
+ void endSession(String next,long now){transition(next,now);sessionOpen=false;}
  static String label(String s){switch(s){
  case "queued":return "Ожидание очереди";case "paused":return "Пауза";case "formats":return "Подготовка";case "transfer":return "Скачивание";case "merge":return "Объединение";case "processing":return "Проверка / обработка";case "publish":return "Сохранение";case "network":return "Ожидание сети";case "retry":return "Повторная попытка";case "done":return "Завершено";case "error":return "Ошибка";default:return "Нет данных";}}
  void parameters(long now,int g,int i,String p,String n){
@@ -67,17 +69,19 @@ final class DownloadTimeline {
   points.add(new Point(now,r));
  }
  String encode(long now){
-  StringBuilder b=new StringBuilder("1;").append(added).append(';').append(firstStart).append(';').append(finished).append(';').append(Math.max(since,now)).append(';').append(interval).append(';').append(pauses).append(';').append(resumes).append(';').append(disconnects).append(';').append(eventCount).append(';').append(partial?1:0).append(';').append(state).append(';').append(global).append(';').append(individual).append(';').append(priority).append(';').append(transport);
+  StringBuilder b=new StringBuilder("2;").append(added).append(';').append(firstStart).append(';').append(finished).append(';').append(Math.max(since,now)).append(';').append(interval).append(';').append(pauses).append(';').append(resumes).append(';').append(disconnects).append(';').append(eventCount).append(';').append(partial?1:0).append(';').append(state).append(';').append(global).append(';').append(individual).append(';').append(priority).append(';').append(transport);
   for(String s:STATES)b.append(';').append(s.equals("done")?0:duration(s,now));
+  b.append(';').append(sessionOpen?1:0);
   b.append('~');for(Point p:points)b.append(p.time).append(',').append(p.rate).append(';');
   b.append('~');for(Event e:events)b.append(e.time).append(',').append(e.text).append(';');
   return b.toString();
  }
  static DownloadTimeline decode(String raw){
   try{
-   String[] blocks=raw.split("~",-1),p=blocks[0].split(";",-1);if(blocks.length!=3||p.length!=16+STATES.length||!p[0].equals("1"))return new DownloadTimeline();
+   String[] blocks=raw.split("~",-1),p=blocks[0].split(";",-1);if(blocks.length!=3)return new DownloadTimeline();boolean v2=p[0].equals("2");if(p.length!=16+STATES.length+(v2?1:0)||!(v2||p[0].equals("1")))return new DownloadTimeline();
    DownloadTimeline t=new DownloadTimeline();t.added=Long.parseLong(p[1]);t.firstStart=Long.parseLong(p[2]);t.finished=Long.parseLong(p[3]);t.since=Long.parseLong(p[4]);t.interval=Math.max(1000,Long.parseLong(p[5]));t.pauses=Long.parseLong(p[6]);t.resumes=Long.parseLong(p[7]);t.disconnects=Long.parseLong(p[8]);t.eventCount=Long.parseLong(p[9]);t.partial=p[10].equals("1");t.state=p[11];t.global=Integer.parseInt(p[12]);t.individual=Integer.parseInt(p[13]);t.priority=p[14];t.transport=p[15];
    for(int i=0;i<STATES.length;i++)t.durations[i]=Math.max(0,Long.parseLong(p[16+i]));
+   t.sessionOpen=v2?p[16+STATES.length].equals("1"):t.active();
    for(String x:blocks[1].split(";"))if(!x.isEmpty()&&t.points.size()<MAX_POINTS){String[] a=x.split(",",2);t.points.add(new Point(Long.parseLong(a[0]),Long.parseLong(a[1])));}
    for(String x:blocks[2].split(";"))if(!x.isEmpty()&&t.events.size()<MAX_EVENTS){String[] a=x.split(",",2);t.events.add(new Event(Long.parseLong(a[0]),a[1]));}
    return t;

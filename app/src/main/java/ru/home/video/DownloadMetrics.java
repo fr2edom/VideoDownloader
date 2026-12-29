@@ -9,6 +9,7 @@ final class DownloadMetrics {
     synchronized void initializeTimeline(long now,boolean fresh,boolean paused){timeline.initialize(now,fresh,paused);}
     synchronized void recoverTimeline(long now){timeline.recover(now);}
     synchronized void startTimeline(long now){timeline.startSession(now);}
+    synchronized void endTimeline(String next,long now){timeline.endSession(next,now);}
     synchronized void state(String state,long now){timeline.transition(state,now);}
     synchronized void parameters(long now,int global,int individual,String priority,String transport){timeline.parameters(now,global,individual,priority,transport);}
     synchronized void event(long now,String text){timeline.event(now,text);}

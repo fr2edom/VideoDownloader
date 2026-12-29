@@ -421,7 +421,7 @@ public class DownloadService extends Service {
     if(dest==null)throw new IOException("Не удалось создать файл");
     try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}
     if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);}
-    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.state("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata);
+    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata);
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
    }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
@@ -439,7 +439,7 @@ public class DownloadService extends Service {
    long now=SystemClock.elapsedRealtime();w.stats.stop(now);
    if(!published){
     String next=!w.failure.isEmpty()?"error":"network".equals(w.recoveryKind)?"network":!w.recoveryKind.isEmpty()?"retry":w.stopReason.startsWith("manual")?"paused":"queued";
-    w.stats.state(next,System.currentTimeMillis());MetricsStore.save(this,j.taskId,w.stats,now,true);
+    w.stats.endTimeline(next,System.currentTimeMillis());MetricsStore.save(this,j.taskId,w.stats,now,true);
    }
    if(published)try{QueueStore.deletePartial(w.dir);}catch(Exception e){logWorker(w,"partial cleanup failed");}
    final boolean success=published,blocked=folderFailure&&!w.cancelled;
@@ -462,6 +462,12 @@ public class DownloadService extends Service {
       String reason="watchdog".equals(w.recoveryKind)?"Нет активности; лимит восстановления исчерпан":"Временная ошибка; лимит восстановления исчерпан";
       QueueStore.fail(this,w.job.taskId,reason);finishMessage(reason);logWorker(w,"recovery exhausted");
      }
+    }
+   }
+   if(!success){
+    for(QueueStore.Job current:QueueStore.jobs(this))if(current.taskId.equals(w.job.taskId)){
+     String state=!current.failure.isEmpty()?"error":current.held||QueueStore.paused(this)?"paused":!networkReady?"network":RecoveryPolicy.remaining(current.retryAt,System.currentTimeMillis())>0?"retry":"queued";
+     w.stats.endTimeline(state,System.currentTimeMillis());MetricsStore.save(this,w.job.taskId,w.stats,SystemClock.elapsedRealtime(),true);break;
     }
    }
    if(w.slotReduction()&&!success&&w.failure.isEmpty()&&w.recoveryKind.isEmpty())logWorker(w,"slot reduction returned to queue");
