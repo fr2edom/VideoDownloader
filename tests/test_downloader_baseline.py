@@ -60,8 +60,10 @@ class BaselineTests(unittest.TestCase):
     def test_audio_video_pairing(self):
         video = fmt("v", acodec="none")
         audio = fmt("a", ext="m4a", vcodec="none", abr=128)
-        results = downloader.formats({"formats": [video, audio]})
+        results = downloader.legacy_formats({"formats": [video, audio]})
         self.assertEqual([json.loads(r[0]) for r in results], [["v", "a"]])
+        expanded = downloader.formats({"formats": [video, audio]})
+        self.assertEqual([json.loads(r[0]) for r in expanded], [["v", "a"], ["v", None, "mp4", "video"], ["a", None, "m4a", "audio"]])
 
     def test_formats_sorted_by_resolution(self):
         low = fmt("low", height=360, width=640)

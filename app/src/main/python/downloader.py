@@ -373,7 +373,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                 cancel_sleep((2, 5)[attempt], callback)
                 notify_retry(callback)
     v=fetch(video,0,('audio' if media_kind == 'audio' else 'video')+'.%(ext)s')
-    if not audio and (not os.path.isfile(v) or os.path.splitext(v)[1].lower() != '.'+extension):
+    if len(json.loads(fmt)) == 4 and (not os.path.isfile(v) or os.path.splitext(v)[1].lower() != '.'+extension):
         raise ValueError('Полученный файл не соответствует выбранному формату')
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
