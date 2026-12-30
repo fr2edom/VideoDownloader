@@ -221,7 +221,7 @@ final class MediaLibrary {
   }
   void bind(Record r){
    key=r.key;Probe p=probes.get(key);title.setText(r.title);title.setTextColor(p!=null&&p.state==LibraryPolicy.UNAVAILABLE?0xffef5350:0xffeeeeee);
-   info.setText(size(r,p)+" · "+date(r)+"\n"+state(p)+(r.source.isEmpty()?"":" · "+r.source)+(r.category.isEmpty()?"":"\n"+r.category));
+   info.setText(size(r,p)+" · "+date(r)+"\n"+state(p)+(r.source.isEmpty()?"":" · "+r.source)+(r.category.isEmpty()?"":"\n"+r.category)+(r.j.optString("subtitle").isEmpty()?"":"\nСубтитры: "+SubtitleSpec.label(r.j.optString("subtitle"))));
    info.setTextColor(p!=null&&p.state==LibraryPolicy.UNAVAILABLE?0xffef8888:0xffaaaaaa);
    star.setText(r.favorite?"★":"☆");star.setTextColor(r.favorite?0xff80b82d:0xffaaaaaa);star.setContentDescription(r.favorite?"Убрать из избранного":"Добавить в избранное");
    bindCover(this,r);
@@ -395,7 +395,7 @@ final class MediaLibrary {
     addDetail(panel,"Название",r.title);addDetail(panel,"Состояние",state(p));addDetail(panel,"Размер",size(r,p));addDetail(panel,"Дата загрузки",date(r));
     addDetail(panel,"Источник",r.source.isEmpty()?"—":r.source);addDetail(panel,"Категория",r.category.isEmpty()?"Без категории":r.category);addDetail(panel,"Избранное",r.favorite?"Да":"Нет");
     addDetail(panel,"Длительность медиа",duration(meta[0]));String resolution=meta[1]!=null&&meta[2]!=null?meta[1]+" × "+meta[2]+("90".equals(meta[4])||"270".equals(meta[4])?" · поворот "+meta[4]+"°":""):"—";
-    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));addDetail(panel,"Время загрузки",r.j.optString("duration","—"));
+    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));
     ScrollView scroll=new ScrollView(a);scroll.addView(panel);a.dialog().setTitle("Информация о файле").setView(scroll).setPositiveButton("Закрыть",null).show();
    });
   });

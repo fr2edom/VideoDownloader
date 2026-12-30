@@ -10,6 +10,7 @@ from recovery import classify, search_failure
 from search_policy import SearchBudget, SearchRejected, reject_collection
 from size_policy import stream_size_info, combined_size, enrich_direct_sizes, positive
 from media_policy import native_selection, parse_selection, codec, webm_pair_compatible
+from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
 def validate(url):
     p = urlparse(url)
@@ -339,9 +340,9 @@ def _inspect(url, callback=None, size_probe_limit=6):
         size, kind = selected_size_info(info, f[0])
         _, _, ext, media_kind = parse_selection(f[0])
         result.append({'id':f[0],'label':f[1],'size':size,'sizeKind':kind,'extension':ext,'kind':media_kind,'native':len(json.loads(f[0])) == 4})
-    return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':result},ensure_ascii=False)
+    return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':result, 'subtitles':list(subtitle_choices(info))},ensure_ascii=False)
 
-def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):
+def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
     url = normalize(url)
     info = extract(url, callback)
     check_cancelled(callback)
@@ -357,6 +358,18 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     elif fmt not in [f[0] for f in formats(info)]:
         raise ValueError('Формат недоступен')
     callback.configure(bool(audio),stream_size(info,video),stream_size(info,audio))
+    def finish(path):
+        if subtitle:
+            callback.subtitlePhase()
+            try:
+                pace = LiveRate(callback).pace if live_rate else None
+                fetch_sidecar(info, subtitle, directory, callback.cancelled, callback.subtitleHeartbeat, pace)
+                check_cancelled(callback)
+            except Exception as e:
+                if not callback.cancelled() and classify(e) != 'transient':
+                    callback.subtitleFailure()
+                raise
+        return path
     def fetch(fid, stage, template):
         selected = next(f for f in info['formats'] if f['format_id'] == fid)
         host = urlparse(selected['url']).hostname or 'unknown'
@@ -407,7 +420,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     v=fetch(video,0,('audio' if media_kind == 'audio' else 'video')+'.%(ext)s')
     if len(json.loads(fmt)) == 4 and (not os.path.isfile(v) or os.path.splitext(v)[1].lower() != '.'+extension):
         raise ValueError('Полученный файл не соответствует выбранному формату')
-    if not audio: return v
+    if not audio: return finish(v)
     a=fetch(audio,1,'audio.%(ext)s')
     if callback.cancelled(): raise RuntimeError('Загрузка отменена')
     if webm_pair and (not os.path.isfile(a) or os.path.splitext(a)[1].lower() != '.webm'):
@@ -425,7 +438,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
             raise
     else:
         callback.merge(v,a,out)
-    return out
+    return finish(out)
 
 def inspect(url, callback=None, size_probe_limit=6):
     try:
@@ -436,9 +449,9 @@ def inspect(url, callback=None, size_probe_limit=6):
             failure(search_failure(e))
         raise RuntimeError(diagnostic()) from e
 
-def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False):
+def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
     try:
-        return _download(url, fmt, directory, callback, rate_limit, retry_limit, live_rate)
+        return _download(url, fmt, directory, callback, rate_limit, retry_limit, live_rate, subtitle)
     except Exception as e:
         # Report only a bounded category, before diagnostic() adds source lines.
         failure = getattr(callback, "failureKind", None)

@@ -363,6 +363,9 @@ public class DownloadService extends Service {
    int remaining=m.remaining()>=0&&m.speed>0?(int)Math.min(Integer.MAX_VALUE,m.remaining()/m.speed):-1;
    w.detail=(m.total>0?w.percent+"% · ":"")+ByteFormat.size(m.loaded)+" / "+(m.total>0?ByteFormat.size(m.total):"?")+" · "+ByteFormat.rate(m.speed)+(remaining>=0?" · осталось: "+remaining+" с":"");
   }
+  public void subtitlePhase(){w.beat("transfer");w.detail="Загрузка субтитров";w.unknown=true;w.stats.event(System.currentTimeMillis(),"Загрузка субтитров");}
+  public void subtitleHeartbeat(){if(!w.cancelled)w.beat("transfer");}
+  public void subtitleFailure(){if(!w.cancelled)w.failure="Не удалось получить выбранные субтитры; медиа сохранено во временной папке";}
   public void merge(String v,String a,String out) throws IOException {mergeTracks(v,a,out,false);}
   public void mergeWebm(String v,String a,String out) throws IOException {
    try{mergeTracks(v,a,out,true);}
@@ -417,11 +420,17 @@ public class DownloadService extends Service {
    if(!spec.accepts(video,audio)||(webmPair&&(e.getTrackCount()!=2||!MediaSpec.webmPair(vm,am))))throw new IOException("Дорожки не соответствуют выбранному формату");
   }finally{e.release();}
  }
- private void checkDestinationSpace(String folder,File source) throws IOException {
+ private String displayName(Uri uri,String fallback){
+  try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+   if(c!=null&&c.moveToFirst()){String value=c.getString(0);if(value!=null&&!value.isEmpty()&&!value.contains("/")&&value.indexOf((char)92)<0)return value;}
+  }catch(Exception ignored){}
+  return fallback;
+ }
+ private void checkDestinationSpace(String folder,long bytes) throws IOException {
   if(!folder.isEmpty())return;
   File destination=Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
   File root=destination.exists()?destination:Environment.getExternalStorageDirectory();
-  if(new StatFs(root.getAbsolutePath()).getAvailableBytes()<source.length())throw new IOException("Недостаточно места для сохранения готового файла");
+  if(new StatFs(root.getAbsolutePath()).getAvailableBytes()<bytes)throw new IOException("Недостаточно места для сохранения готового файла");
  }
  static File partialDir(Context c,String u,String fmt){
   String key=UUID.nameUUIDFromBytes((Python.getInstance().getModule("downloader").callAttr("normalize",u).toString()+"\n"+fmt).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
@@ -429,7 +438,7 @@ public class DownloadService extends Service {
  }
  private void work(Worker w){
   QueueStore.Job j=w.job;String folder=j.folder;
-  Uri dest=null;boolean published=false,folderFailure=false;
+  Uri dest=null,subtitleDest=null;boolean published=false,folderFailure=false;
   try{
    if(w.cancelled)throw new IOException("Загрузка отменена");
    org.json.JSONArray selection=new org.json.JSONArray(j.format);
@@ -439,33 +448,45 @@ public class DownloadService extends Service {
    else if(selection.length()==4&&(selection.isNull(1)||webmPair))spec=new MediaSpec(selection.getString(2),selection.getString(3));
    else throw new IOException("Некорректный формат задания");
    final String outputName=spec.outputName(j.title);
+   SubtitleSpec subs=SubtitleSpec.parse(j.subtitle);if(!j.subtitle.isEmpty()&&subs==null)throw new IOException("Некорректный выбор субтитров");
    try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
    if(w.cancelled)throw new IOException("Загрузка отменена");
    if(!w.dir.isDirectory()&&!w.dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");
    if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<RESERVE)throw new IOException("Мало места во внутренней памяти");
-   File f=new File(Python.getInstance().getModule("downloader").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true).toString());
+   File f=new File(Python.getInstance().getModule("downloader").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true,j.subtitle).toString());
    if(w.cancelled)throw new IOException("Загрузка отменена");
    w.beat("verify");
    try{
     if(!f.isFile()||f.length()==0||Files.isSymbolicLink(f.toPath())||!f.getCanonicalFile().getParentFile().equals(w.dir.getCanonicalFile())||!spec.matchesName(f.getName()))throw new IOException("Неверный выходной файл");
     verifyTracks(f,spec,webmPair);
    }catch(Exception e){w.failure="Не удалось подтвердить дорожки или контейнер "+spec.extension.toUpperCase(Locale.ROOT)+" на этом устройстве; временный файл сохранён";throw e;}
+   File sidecar=subs==null?null:new File(w.dir,subs.stagedName());
+   if(sidecar!=null&&(!sidecar.isFile()||sidecar.length()<=0||sidecar.length()>4L*1024*1024||Files.isSymbolicLink(sidecar.toPath())||!sidecar.getCanonicalFile().getParentFile().equals(w.dir.getCanonicalFile())))throw new IOException("Нет готового файла субтитров");
    org.json.JSONObject fileMetadata=FileMetadata.read(this,Uri.fromFile(f));w.beat("publish_wait");w.detail="Ожидание сохранения";
    acquirePublication(w,"publish_wait");try{
     if(w.cancelled)throw new IOException("Загрузка отменена");
-    checkDestinationSpace(folder,f);w.beginPublishing();
+    checkDestinationSpace(folder,f.length()+(sidecar==null?0:sidecar.length()));w.beginPublishing();
     try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
     ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,outputName);cv.put(MediaStore.Downloads.MIME_TYPE,spec.mime);cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");cv.put(MediaStore.Downloads.IS_PENDING,1);
     dest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv):android.provider.DocumentsContract.createDocument(getContentResolver(),FolderAccess.document(folder),spec.mime,outputName);
     if(dest==null)throw new IOException("Не удалось создать файл");
     try(OutputStream out=getContentResolver().openOutputStream(dest)){if(out==null)throw new IOException("Нет доступа к файлу");Files.copy(f.toPath(),out);}
-    if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);getContentResolver().update(dest,cv,null,null);}
-    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,outputName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId,spec,j.format);
+    String actualName=displayName(dest,outputName),subtitleName="";
+    if(sidecar!=null){
+     String desired=subs.outputName(actualName);ContentValues sv=new ContentValues();sv.put(MediaStore.Downloads.DISPLAY_NAME,desired);sv.put(MediaStore.Downloads.MIME_TYPE,subs.mime);sv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");sv.put(MediaStore.Downloads.IS_PENDING,1);
+     subtitleDest=folder.isEmpty()?getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,sv):android.provider.DocumentsContract.createDocument(getContentResolver(),FolderAccess.document(folder),subs.mime,desired);
+     if(subtitleDest==null)throw new IOException("Не удалось создать файл субтитров");
+     try(OutputStream out=getContentResolver().openOutputStream(subtitleDest)){if(out==null)throw new IOException("Нет доступа к файлу субтитров");Files.copy(sidecar.toPath(),out);}
+     subtitleName=displayName(subtitleDest,desired);if(!subtitleName.toLowerCase(Locale.ROOT).endsWith("."+subs.extension))throw new IOException("Провайдер изменил расширение субтитров");
+    }
+    if(folder.isEmpty()){cv.clear();cv.put(MediaStore.Downloads.IS_PENDING,0);if(subtitleDest!=null&&getContentResolver().update(subtitleDest,cv,null,null)<=0)throw new IOException("Не удалось опубликовать субтитры");if(getContentResolver().update(dest,cv,null,null)<=0&&subtitleDest!=null)throw new IOException("Не удалось опубликовать медиа");}
+    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,actualName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId,spec,j.format,j.subtitle,subtitleDest,subtitleName);
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
    }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
    w.finishing=true;
    if(!w.cancelled&&!folder.isEmpty()&&!FolderAccess.available(this,folder))folderFailure=true;
+   if(subtitleDest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(subtitleDest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),subtitleDest);}catch(Exception ignored){}
    if(dest!=null&&!published)try{if(folder.isEmpty())getContentResolver().delete(dest,null,null);else android.provider.DocumentsContract.deleteDocument(getContentResolver(),dest);}catch(Exception ignored){}
    if(!w.cancelled){
     errorLog=android.util.Log.getStackTraceString(e);
