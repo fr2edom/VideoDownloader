@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome status-bar silhouette traced from the original VidLode bird.
+     Transparent background; the system supplies notification tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="756" android:viewportHeight="756">
+    <group android:translateX="-165" android:translateY="-98">
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M234,485 C254,466 277,451 302,438 C323,402 348,383 389,383 C441,383 473,410 480,449 C487,486 469,525 441,556 L339,657 C414,596 487,548 555,528 C624,508 697,511 750,485 C774,474 793,459 809,447 C787,507 749,552 695,578 C641,602 579,606 520,611 C427,623 343,662 272,727 C307,670 357,612 380,558 C394,520 385,489 357,472 C326,451 278,463 234,485 Z"/>
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M478,552 C498,522 507,494 505,462 C500,420 521,392 559,370 C605,343 669,334 725,311 C773,291 820,263 852,225 C842,274 822,323 792,365 C763,405 726,432 676,454 C608,482 539,507 478,552 Z"/>
+    </group>
+</vector>

@@ -182,7 +182,7 @@ public class DownloadService extends Service {
   session=QueueDiagnostics.openSession(this);logState(this,"service created session="+session);
  }
  private Notification.Builder builder(String message){
-  return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("VidLode").setContentText(message)
+  return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_vidlode_notification).setContentTitle("VidLode").setContentText(message)
    .setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).setOnlyAlertOnce(true);
  }
  private Notification ongoing(String message){
@@ -195,7 +195,7 @@ public class DownloadService extends Service {
   String s=searches>0?"Ожидание поиска":QueueStore.paused(this)?"Приостановка очереди":!waitingReason.isEmpty()?waitingReason:slotDrainCount()>0?"Освобождаются слоты: "+slotDrainCount():"Загрузок: "+workers.size()+" / "+slots(this)+" · "+ByteFormat.rate(aggregateSpeed());
   getSystemService(NotificationManager.class).notify(101,ongoing(s));
  }
- private void finishMessage(String message){if(instance==this)getSystemService(NotificationManager.class).notify(102,builder(message).setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());}
+ private void finishMessage(String message){if(instance==this)getSystemService(NotificationManager.class).notify(102,builder(message).setAutoCancel(true).build());}
  @Override public int onStartCommand(Intent intent,int flags,int id){
   stopping=false;stopCause="system_destroy";
   if(intent!=null&&"cancel".equals(intent.getAction())){requestPause(this);if(foregroundReady)pump();else{stopCause="manual_pause";stopping=true;stopSelf();}return START_NOT_STICKY;}
