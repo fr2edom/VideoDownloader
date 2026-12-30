@@ -16,6 +16,14 @@ public class MediaSpecTest {
   check(new MediaSpec("ts","av").mime.equals("video/mp2t"));check(new MediaSpec("mov","av").mime.equals("video/quicktime"));
   check(legacy.outputName("A/B\\C").equals("A_B_C.mp4"));check(legacy.outputName("..").equals("Медиа.mp4"));check(legacy.outputName("Title.2026").equals("Title.2026.mp4"));
   rejects("../mp4","av");rejects("exe","av");rejects("mp3","video");rejects("avi","audio");rejects("mp4","unknown");
+  check(MediaSpec.webmPair("video/x-vnd.on2.vp8","audio/vorbis"));
+  check(MediaSpec.webmPair("video/x-vnd.on2.vp9","audio/opus"));
+  check(MediaSpec.webmPair("video/x-vnd.on2.vp8","audio/opus"));
+  check(MediaSpec.webmPair("video/x-vnd.on2.vp9","audio/vorbis"));
+  check(!MediaSpec.webmPair("video/avc","audio/opus"));
+  check(!MediaSpec.webmPair("video/av01","audio/opus"));
+  check(!MediaSpec.webmPair("video/x-vnd.on2.vp9","audio/mp4a-latm"));
+  check(!MediaSpec.webmPair(null,"audio/opus"));check(!MediaSpec.webmPair("video/x-vnd.on2.vp9",null));
   System.out.println("MediaSpecTest: "+count+" assertions passed");
  }
 }

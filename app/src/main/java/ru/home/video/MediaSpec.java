@@ -35,6 +35,10 @@ final class MediaSpec {
   if(mime==null)throw new IllegalArgumentException("Контейнер");
  }
  static MediaSpec legacy(){return new MediaSpec("mp4","av");}
+ static boolean webmPair(String videoMime,String audioMime){
+  return ("video/x-vnd.on2.vp8".equals(videoMime)||"video/x-vnd.on2.vp9".equals(videoMime))
+    &&("audio/vorbis".equals(audioMime)||"audio/opus".equals(audioMime));
+ }
  boolean accepts(boolean video,boolean audio){
   if("av".equals(kind))return video&&audio;if("video".equals(kind))return video&&!audio;return !video&&audio;
  }

@@ -34,6 +34,18 @@ def native_selection(f):
     return json.dumps([f['format_id'], None, ext, kind])
 
 
+def webm_pair_compatible(video, audio):
+    """No codecs are converted. Only explicit, independently fetchable WebM tracks."""
+    if not video or not audio or video.get('ext') != 'webm' or audio.get('ext') != 'webm':
+        return False
+    if not native_selection(video) or not native_selection(audio) or video['format_id'] == audio['format_id']:
+        return False
+    return (codec(video.get('vcodec')).startswith(('vp8', 'vp9', 'vp08', 'vp09'))
+            and codec(video.get('acodec')) == 'none'
+            and codec(audio.get('vcodec')) == 'none'
+            and codec(audio.get('acodec')) in ('opus', 'vorbis'))
+
+
 def parse_selection(value):
     key = json.loads(value)
     if not isinstance(key, list):
@@ -42,6 +54,8 @@ def parse_selection(value):
         return key[0], key[1], 'mp4', 'av'
     if len(key) == 4:
         fid, audio, ext, kind = key
+        if safe_id(fid) and safe_id(audio) and fid != audio and ext == 'webm' and kind == 'av':
+            return fid, audio, ext, kind
         if safe_id(fid) and audio is None and isinstance(ext, str) and isinstance(kind, str) and kind in ('av','audio','video') and ext in (AUDIO_EXT if kind == 'audio' else VIDEO_EXT) and not (ext == 'mp4' and kind == 'av'):
             return fid, None, ext, kind
     raise ValueError('Некорректный формат')

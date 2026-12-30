@@ -9,7 +9,7 @@ from live_rate import LiveRate, native_rate_scope
 from recovery import classify, search_failure
 from search_policy import SearchBudget, SearchRejected, reject_collection
 from size_policy import stream_size_info, combined_size, enrich_direct_sizes, positive
-from media_policy import native_selection, parse_selection, codec
+from media_policy import native_selection, parse_selection, codec, webm_pair_compatible
 
 def validate(url):
     p = urlparse(url)
@@ -262,6 +262,29 @@ def formats(info):
         size, size_kind = combined_size(f, None, info.get('duration'))
         label += ' · ' + (('≈ ' if size_kind != 'exact' else '') + format_size(size) if size else 'Размер неизвестен')
         groups[kind].append((key, label, height, rate))
+    # Each compatible video gets one best explicit audio representation.
+    # An already queued pair remains selectable by its exact IDs on resume.
+    candidates = [f for f in info.get('formats', []) if isinstance(f.get('format_id'), str)
+                  and counts[f['format_id']] == 1 and f.get('ext') == 'webm'
+                  and native_selection(f)]
+    audios = sorted((f for f in candidates if codec(f.get('vcodec')) == 'none'),
+                    key=lambda f: (positive(f.get('abr')) or positive(f.get('tbr')), f['format_id']), reverse=True)
+    for v in candidates:
+        if codec(v.get('acodec')) != 'none':
+            continue
+        a = next((f for f in audios if webm_pair_compatible(v, f)), None)
+        if a is None:
+            continue
+        key = json.dumps([v['format_id'], a['format_id'], 'webm', 'av'])
+        height, width = positive(v.get('height')), positive(v.get('width'))
+        rate = (positive(v.get('vbr')) or positive(v.get('tbr'))) + (positive(a.get('abr')) or positive(a.get('tbr')))
+        resolution = (str(int(width))+' × '+str(int(height))) if width and height else str(int(height))+'p' if height else 'Видео'
+        label = resolution+' · WEBM · Видео + звук · '+codec(v.get('vcodec'))+' · '+codec(a.get('acodec'))
+        if rate:
+            label += ' · '+str(round(rate))+' кбит/с'
+        size, size_kind = combined_size(v, a, info.get('duration'))
+        label += ' · '+(('≈ ' if size_kind != 'exact' else '')+format_size(size) if size else 'Размер неизвестен')
+        groups['av'].append((key, label, height, rate))
     for kind in ('av', 'video', 'audio'):
         result.extend(sorted(groups[kind], key=lambda x:(x[2], x[3]), reverse=True))
     return result
@@ -322,8 +345,17 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     url = normalize(url)
     info = extract(url, callback)
     check_cancelled(callback)
-    if fmt not in [f[0] for f in formats(info)]: raise ValueError('Формат недоступен')
     video,audio,extension,media_kind=parse_selection(fmt)
+    webm_pair = extension == 'webm' and audio is not None
+    if webm_pair:
+        # Exact identity, including on resume if the preferred audio changed.
+        videos = [f for f in info.get('formats', []) if f.get('format_id') == video]
+        audios = [f for f in info.get('formats', []) if f.get('format_id') == audio]
+        if (info.get('is_live') or info.get('live_status') == 'is_live' or len(videos) != 1
+                or len(audios) != 1 or not webm_pair_compatible(videos[0], audios[0])):
+            raise ValueError('Выбранная пара WebM недоступна или несовместима')
+    elif fmt not in [f[0] for f in formats(info)]:
+        raise ValueError('Формат недоступен')
     callback.configure(bool(audio),stream_size(info,video),stream_size(info,audio))
     def fetch(fid, stage, template):
         selected = next(f for f in info['formats'] if f['format_id'] == fid)
@@ -378,9 +410,21 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     if not audio: return v
     a=fetch(audio,1,'audio.%(ext)s')
     if callback.cancelled(): raise RuntimeError('Загрузка отменена')
-    out=os.path.splitext(v)[0]+'-merged.mp4'
+    if webm_pair and (not os.path.isfile(a) or os.path.splitext(a)[1].lower() != '.webm'):
+        raise ValueError('Звуковой файл не соответствует выбранному WebM')
+    out=os.path.splitext(v)[0]+'-merged.'+extension
     if os.path.exists(out): os.remove(out)
-    callback.merge(v,a,out)
+    if webm_pair:
+        try:
+            callback.mergeWebm(v,a,out)
+            check_cancelled(callback)
+        except Exception:
+            # Never discard the completed source tracks on failure or pause.
+            if os.path.isfile(out):
+                os.remove(out)
+            raise
+    else:
+        callback.merge(v,a,out)
     return out
 
 def inspect(url, callback=None, size_probe_limit=6):

@@ -363,7 +363,12 @@ public class DownloadService extends Service {
    int remaining=m.remaining()>=0&&m.speed>0?(int)Math.min(Integer.MAX_VALUE,m.remaining()/m.speed):-1;
    w.detail=(m.total>0?w.percent+"% · ":"")+ByteFormat.size(m.loaded)+" / "+(m.total>0?ByteFormat.size(m.total):"?")+" · "+ByteFormat.rate(m.speed)+(remaining>=0?" · осталось: "+remaining+" с":"");
   }
-  public void merge(String v,String a,String out) throws IOException {
+  public void merge(String v,String a,String out) throws IOException {mergeTracks(v,a,out,false);}
+  public void mergeWebm(String v,String a,String out) throws IOException {
+   try{mergeTracks(v,a,out,true);}
+   catch(IOException|RuntimeException e){if(!w.cancelled)w.failure="Не удалось объединить дорожки WebM; исходные потоки сохранены";throw e;}
+  }
+  private void mergeTracks(String v,String a,String out,boolean webm) throws IOException {
    w.beat("merge");w.detail="Объединение видео и звука";w.unknown=true;
    // Serialize muxers and final publication to bound storage and memory load.
    acquirePublication(w,"merge_wait");try{
@@ -371,22 +376,45 @@ public class DownloadService extends Service {
     android.media.MediaExtractor ve=new android.media.MediaExtractor(),ae=new android.media.MediaExtractor();android.media.MediaMuxer mux=null;
     try{ve.setDataSource(v);ae.setDataSource(a);int vi=track(ve,"video/"),ai=track(ae,"audio/");ve.selectTrack(vi);ae.selectTrack(ai);
      long need=new File(v).length()+new File(a).length();if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<need)throw new IOException("Недостаточно места для объединения");
-     mux=new android.media.MediaMuxer(out,android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-     int vt=mux.addTrack(ve.getTrackFormat(vi)),at=mux.addTrack(ae.getTrackFormat(ai));mux.start();copyTrack(ve,mux,vt);copyTrack(ae,mux,at);mux.stop();
+     android.media.MediaFormat vf=ve.getTrackFormat(vi),af=ae.getTrackFormat(ai);
+     if(webm&&(!MediaSpec.webmPair(vf.getString(android.media.MediaFormat.KEY_MIME),af.getString(android.media.MediaFormat.KEY_MIME))||ve.getTrackCount()!=1||ae.getTrackCount()!=1))throw new IOException("Несовместимые дорожки WebM");
+     mux=new android.media.MediaMuxer(out,webm?android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM:android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+     int vt=mux.addTrack(vf),at=mux.addTrack(af);mux.start();
+     if(webm)copyWebmTracks(ve,ae,mux,vt,at);else{copyTrack(ve,mux,vt);copyTrack(ae,mux,at);}
+     mux.stop();
     }finally{try{if(mux!=null)mux.release();}finally{ve.release();ae.release();}}
    }finally{PUBLICATION_LOCK.unlock();}
   }
   private int track(android.media.MediaExtractor e,String prefix) throws IOException {for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null&&mime.startsWith(prefix))return i;}throw new IOException("Поток не найден: "+prefix);}
+  // Interleave encoded WebM samples by their original timestamps. No decode or encode.
+  private void copyWebmTracks(android.media.MediaExtractor v,android.media.MediaExtractor a,android.media.MediaMuxer m,int vt,int at) throws IOException {
+   java.nio.ByteBuffer buf=java.nio.ByteBuffer.allocateDirect(1024*1024);
+   android.media.MediaCodec.BufferInfo bi=new android.media.MediaCodec.BufferInfo();
+   long lastV=-1,lastA=-1;boolean videoWritten=false,audioWritten=false;
+   while(v.getSampleTime()>=0||a.getSampleTime()>=0){
+    if(w.cancelled)throw new IOException("Загрузка отменена");w.beat("merge");
+    long vp=v.getSampleTime(),ap=a.getSampleTime();boolean video=vp>=0&&(ap<0||vp<=ap);
+    android.media.MediaExtractor e=video?v:a;long pts=e.getSampleTime(),size=e.getSampleSize();
+    if(pts<(video?lastV:lastA)||size<=0||size>32L*1024*1024||(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_ENCRYPTED)!=0)throw new IOException("Некорректный медиасэмпл WebM");
+    if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);
+    buf.clear();int n=e.readSampleData(buf,0);if(n<=0||n!=size)throw new IOException("Неполный медиасэмпл WebM");
+    bi.set(0,n,pts,(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
+    m.writeSampleData(video?vt:at,buf,bi);
+    if(video){lastV=pts;videoWritten=true;}else{lastA=pts;audioWritten=true;}
+    e.advance();
+   }
+   if(!videoWritten||!audioWritten)throw new IOException("Пустая дорожка WebM");
+  }
   private void copyTrack(android.media.MediaExtractor e,android.media.MediaMuxer m,int track) throws IOException {
    java.nio.ByteBuffer buf=java.nio.ByteBuffer.allocateDirect(1024*1024);android.media.MediaCodec.BufferInfo bi=new android.media.MediaCodec.BufferInfo();
    while(e.getSampleTime()>=0){if(w.cancelled)throw new IOException("Загрузка отменена");w.beat("merge");long size=e.getSampleSize();if(size>32L*1024*1024)throw new IOException("Слишком большой медиасэмпл");if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);buf.clear();int n=e.readSampleData(buf,0);if(n<0)break;bi.set(0,n,e.getSampleTime(),(e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);m.writeSampleData(track,buf,bi);e.advance();}
   }
  }
- private void verifyTracks(File f,MediaSpec spec) throws IOException{
+ private void verifyTracks(File f,MediaSpec spec,boolean webmPair) throws IOException{
   android.media.MediaExtractor e=new android.media.MediaExtractor();
-  try{e.setDataSource(f.getAbsolutePath());boolean video=false,audio=false;
-   for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null){video|=mime.startsWith("video/");audio|=mime.startsWith("audio/");}}
-   if(!spec.accepts(video,audio))throw new IOException("Дорожки не соответствуют выбранному формату");
+  try{e.setDataSource(f.getAbsolutePath());boolean video=false,audio=false;String vm=null,am=null;
+   for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null){if(mime.startsWith("video/")){video=true;vm=mime;}if(mime.startsWith("audio/")){audio=true;am=mime;}}}
+   if(!spec.accepts(video,audio)||(webmPair&&(e.getTrackCount()!=2||!MediaSpec.webmPair(vm,am))))throw new IOException("Дорожки не соответствуют выбранному формату");
   }finally{e.release();}
  }
  private void checkDestinationSpace(String folder,File source) throws IOException {
@@ -406,8 +434,9 @@ public class DownloadService extends Service {
    if(w.cancelled)throw new IOException("Загрузка отменена");
    org.json.JSONArray selection=new org.json.JSONArray(j.format);
    MediaSpec spec;
+   boolean webmPair=selection.length()==4&&!selection.isNull(1)&&"webm".equals(selection.optString(2))&&"av".equals(selection.optString(3));
    if(selection.length()==2)spec=MediaSpec.legacy();
-   else if(selection.length()==4&&selection.isNull(1))spec=new MediaSpec(selection.getString(2),selection.getString(3));
+   else if(selection.length()==4&&(selection.isNull(1)||webmPair))spec=new MediaSpec(selection.getString(2),selection.getString(3));
    else throw new IOException("Некорректный формат задания");
    final String outputName=spec.outputName(j.title);
    try{FolderAccess.verify(this,folder);}catch(Exception e){folderFailure=true;throw e;}
@@ -419,7 +448,7 @@ public class DownloadService extends Service {
    w.beat("verify");
    try{
     if(!f.isFile()||f.length()==0||Files.isSymbolicLink(f.toPath())||!f.getCanonicalFile().getParentFile().equals(w.dir.getCanonicalFile())||!spec.matchesName(f.getName()))throw new IOException("Неверный выходной файл");
-    verifyTracks(f,spec);
+    verifyTracks(f,spec,webmPair);
    }catch(Exception e){w.failure="Не удалось подтвердить дорожки или контейнер "+spec.extension.toUpperCase(Locale.ROOT)+" на этом устройстве; временный файл сохранён";throw e;}
    org.json.JSONObject fileMetadata=FileMetadata.read(this,Uri.fromFile(f));w.beat("publish_wait");w.detail="Ожидание сохранения";
    acquirePublication(w,"publish_wait");try{
