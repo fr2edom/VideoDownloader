@@ -342,10 +342,14 @@ final class MediaLibrary {
  private void recordMenu(Record r){
   ArrayList<String> labels=new ArrayList<>(Arrays.asList("Открыть файл","Поделиться файлом","Информация о файле",r.favorite?"Убрать из избранного":"Добавить в избранное","Категория","Статистика загрузки"));
   Probe p=probes.get(r.key);boolean retry=p!=null&&p.state==LibraryPolicy.UNAVAILABLE&&!r.j.optString("url").isEmpty();
-  if(retry)labels.add("Скачать повторно");labels.add("Убрать из медиатеки");
+  if(retry)labels.add("Скачать повторно");labels.add("Убрать из медиатеки");if(BundleStorage.canDelete(r.j))labels.add("Удалить видео и субтитры");
   a.dialog().setTitle("Управление файлом").setItems(labels.toArray(new String[0]),(d,w)->{
    if(!current(r)){toast("Запись изменилась");return;}
-   switch(w){case 0:checkAction(r,0);break;case 1:checkAction(r,1);break;case 2:details(r);break;case 3:toggleFavorite(r);break;case 4:assignCategory(r);break;case 5:a.showHistoryMetrics(r.j);break;case 6:if(retry)retryMissing(r);else remove(r);break;default:remove(r);}
+   String selected=labels.get(w);
+   if("Удалить видео и субтитры".equals(selected)){deleteBundle(r);return;}
+   if("Убрать из медиатеки".equals(selected)){remove(r);return;}
+   if("Скачать повторно".equals(selected)){retryMissing(r);return;}
+   switch(w){case 0:checkAction(r,0);break;case 1:checkAction(r,1);break;case 2:details(r);break;case 3:toggleFavorite(r);break;case 4:assignCategory(r);break;case 5:a.showHistoryMetrics(r.j);break;}
   }).setNegativeButton("Отмена",null).show();
  }
  private void retryMissing(Record r){
@@ -357,9 +361,32 @@ final class MediaLibrary {
   });});
  }
  private void remove(Record r){
+  if(actionPending)return;
   a.dialog().setTitle("Убрать из медиатеки?").setMessage("Запись будет удалена. Сам файл останется в папке сохранения.").setNegativeButton("Отмена",null).setPositiveButton("Убрать",(d,w)->{
    if(!current(r)){toast("Запись изменилась");return;}
    try{HistoryStore.remove(a,r.id);refreshFromStore();}catch(RuntimeException e){toast("Не удалось удалить запись");}
+  }).show();
+ }
+ private void deleteBundle(Record r){
+  if(closed||actionPending||!BundleStorage.canDelete(r.j))return;
+  a.dialog().setTitle("Удалить видео и субтитры?").setMessage("Будут удалены оба файла этого комплекта и запись медиатеки. Другие файлы в папке останутся.").setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dialog,which)->{
+   if(closed||actionPending||!current(r)){toast("Запись изменилась");return;}
+   actionPending=true;
+   actions.execute(()->{
+    String message;
+    try{
+     if(!HistoryStore.bundleCurrent(a,r.j))throw new IllegalStateException("Запись изменилась");
+     boolean folderRemoved=BundleStorage.deletePair(a,r.j);
+     if(!HistoryStore.removeBundleIfCurrent(a,r.j))message="Файлы удалены; запись изменилась";
+     else message=folderRemoved?"Видео, субтитры и пустая папка удалены":"Видео и субтитры удалены; папка оставлена без изменений";
+    }catch(Exception e){message="Не удалось удалить весь комплект. Проверьте файлы и разрешения; запись сохранена.";}
+    final String result=message;
+    a.runOnUiThread(()->{
+     actionPending=false;if(closed)return;
+     probes.remove(r.key);covers.remove(r.key);failed.remove(r.key);
+     refreshFromStore();scan(true);toast(result);
+    });
+   });
   }).show();
  }
  private void missing(Record r){
@@ -395,7 +422,7 @@ final class MediaLibrary {
     addDetail(panel,"Название",r.title);addDetail(panel,"Состояние",state(p));addDetail(panel,"Размер",size(r,p));addDetail(panel,"Дата загрузки",date(r));
     addDetail(panel,"Источник",r.source.isEmpty()?"—":r.source);addDetail(panel,"Категория",r.category.isEmpty()?"Без категории":r.category);addDetail(panel,"Избранное",r.favorite?"Да":"Нет");
     addDetail(panel,"Длительность медиа",duration(meta[0]));String resolution=meta[1]!=null&&meta[2]!=null?meta[1]+" × "+meta[2]+("90".equals(meta[4])||"270".equals(meta[4])?" · поворот "+meta[4]+"°":""):"—";
-    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));
+    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));if(!r.j.optString("bundleFolder").isEmpty())addDetail(panel,"Папка комплекта",r.j.optString("bundleFolder"));
     ScrollView scroll=new ScrollView(a);scroll.addView(panel);a.dialog().setTitle("Информация о файле").setView(scroll).setPositiveButton("Закрыть",null).show();
    });
   });
