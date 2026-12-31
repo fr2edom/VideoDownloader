@@ -100,14 +100,14 @@ public final class QueueWidget extends AppWidgetProvider {
         State state=null;
         try{state=new State(c);}catch(RuntimeException e){android.util.Log.w("VidLodeWidget","Queue snapshot unavailable",e);}
         String status=state==null?"Очередь недоступна":state.status();
-        String counts=state==null?"Активные: —  ·  Ожидают: —":"Активные: "+state.model.active+"/"+state.slots+"  ·  Ожидают: "+state.model.waiting;
-        String speed=state==null?"Скорость: —":"Скорость: "+ByteFormat.rate(state.speed);
+        String counts=state==null?"Активно: — · Ожидают: — · Пауза: —":"Активно: "+state.model.active+"/"+state.slots+" · Ожидают: "+state.model.waiting+" · Пауза: "+state.model.held;
+        String speed=state==null?"—":ByteFormat.rate(state.speed);
         int percent=state==null?-1:state.model.percent();
         String progress=percent<0?"Прогресс: —":"Прогресс: ≈ "+percent+"%";
-        String held=state==null||state.model.held==0?"":"На паузе: "+state.model.held;
         QueueWidgetPolicy.Action action=state==null?QueueWidgetPolicy.Action.OPEN:state.action();
-        String button=action==QueueWidgetPolicy.Action.PAUSE?"Приостановить":action==QueueWidgetPolicy.Action.RESUME?"Продолжить":"Открыть очередь";
-        String key=status+"|"+counts+"|"+speed+"|"+progress+"|"+held+"|"+action;
+        String button=action==QueueWidgetPolicy.Action.PAUSE?"Пауза":action==QueueWidgetPolicy.Action.RESUME?"Продолжить":"Очередь";
+        String buttonDescription=action==QueueWidgetPolicy.Action.PAUSE?"Приостановить очередь":action==QueueWidgetPolicy.Action.RESUME?"Возобновить очередь":"Открыть очередь";
+        String key=status+"|"+counts+"|"+speed+"|"+progress+"|"+action;
         if(!force&&key.equals(lastKey))return;
         AppWidgetManager manager=AppWidgetManager.getInstance(c);
         String updated=time();
@@ -116,14 +116,14 @@ public final class QueueWidget extends AppWidgetProvider {
             v.setTextViewText(R.id.widget_status,status);
             v.setTextViewText(R.id.widget_counts,counts);
             v.setTextViewText(R.id.widget_speed,speed);
+            v.setContentDescription(R.id.widget_speed,"Суммарная скорость: "+speed);
             v.setTextViewText(R.id.widget_progress_text,progress);
             v.setTextViewText(R.id.widget_updated,updated);
             v.setContentDescription(R.id.widget_updated,"Обновлено в "+updated);
-            v.setTextViewText(R.id.widget_held,held);
-            v.setViewVisibility(R.id.widget_held,held.isEmpty()?View.GONE:View.VISIBLE);
             v.setProgressBar(R.id.widget_progress,100,Math.max(0,percent),false);
             v.setViewVisibility(R.id.widget_progress,percent<0?View.INVISIBLE:View.VISIBLE);
             v.setTextViewText(R.id.widget_action,button);
+            v.setContentDescription(R.id.widget_action,buttonDescription);
             v.setOnClickPendingIntent(R.id.widget_root,open(c));
             v.setOnClickPendingIntent(R.id.widget_action,action==QueueWidgetPolicy.Action.OPEN?open(c):
                 command(c,id,action==QueueWidgetPolicy.Action.PAUSE?PAUSE:RESUME,PendingIntent.FLAG_UPDATE_CURRENT));

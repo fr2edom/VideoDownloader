@@ -1,32 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_queue_background">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical">
-        <ImageView android:layout_width="24dp" android:layout_height="24dp"
-            android:src="@drawable/ic_vidlode_notification" android:tint="#80B82D" android:contentDescription="@null"/>
-        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:layout_marginStart="6dp" android:text="VidLode" android:textColor="#F4F4F4" android:textStyle="bold" android:textSize="16sp"/>
-        <TextView android:id="@+id/widget_updated" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="—" android:textColor="#B9B9B9" android:textSize="11sp" android:contentDescription="Время последнего обновления"/>
+<!-- The launcher owns the grid footprint. The visible card wraps its content
+     even when a host retains an earlier (larger) instance size. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:id="@+id/widget_root" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_gravity="top"
+        android:orientation="vertical" android:padding="10dp" android:background="@drawable/widget_queue_background">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp"
+                android:src="@drawable/ic_vidlode_notification" android:tint="#80B82D" android:contentDescription="@null"/>
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="6dp" android:text="VidLode" android:textColor="#F4F4F4"
+                android:textStyle="bold" android:textSize="15sp" android:includeFontPadding="false"/>
+            <TextView android:id="@+id/widget_updated" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="—" android:textColor="#B9B9B9" android:textSize="11sp"
+                android:includeFontPadding="false" android:contentDescription="Время последнего обновления"/>
+        </LinearLayout>
+        <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:text="Очередь пуста" android:textSize="13sp"
+            android:textColor="#A8D85B" android:textStyle="bold" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/widget_counts" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="3dp" android:text="Активно: 0/1 · Ожидают: 0 · Пауза: 0"
+            android:textSize="12sp" android:textColor="#E6E6E6" android:includeFontPadding="false"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="7dp">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:orientation="vertical" android:layout_marginEnd="12dp">
+                <TextView android:id="@+id/widget_speed" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="0 Б/с" android:textColor="#F4F4F4" android:textSize="18sp"
+                    android:textStyle="bold" android:includeFontPadding="false"/>
+                <TextView android:id="@+id/widget_progress_text" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp" android:text="Прогресс: —"
+                    android:textColor="#D0D0D0" android:textSize="12sp" android:includeFontPadding="false"/>
+                <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="4dp"
+                    android:max="100" android:progress="0" android:indeterminate="false" android:visibility="invisible"
+                    android:progressTint="#80B82D" android:progressBackgroundTint="#404040"/>
+            </LinearLayout>
+            <TextView android:id="@+id/widget_action" android:layout_width="100dp" android:layout_height="48dp"
+                android:gravity="center" android:text="Очередь"
+                android:background="@drawable/widget_queue_action" android:textColor="#121212"
+                android:textSize="14sp" android:textStyle="bold" android:includeFontPadding="false"
+                android:paddingStart="4dp" android:paddingEnd="4dp"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp"
+                android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp"/>
+        </LinearLayout>
     </LinearLayout>
-    <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Очередь пуста" android:textSize="14sp" android:textColor="#A8D85B" android:textStyle="bold"/>
-    <TextView android:id="@+id/widget_counts" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Активные: 0/1  ·  Ожидают: 0" android:textSize="13sp" android:textColor="#E6E6E6"/>
-    <TextView android:id="@+id/widget_held" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="На паузе: 0" android:textSize="12sp" android:textColor="#B9B9B9" android:visibility="gone"/>
-    <TextView android:id="@+id/widget_speed" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Скорость: 0 Б/с" android:textColor="#F4F4F4" android:textSize="16sp" android:textStyle="bold"/>
-    <TextView android:id="@+id/widget_progress_text" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Прогресс: —" android:textColor="#D0D0D0" android:textSize="12sp"/>
-    <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="4dp"
-        android:max="100" android:progress="0" android:indeterminate="false" android:visibility="invisible"
-        android:progressTint="#80B82D" android:progressBackgroundTint="#404040"/>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical"/>
-    <TextView android:id="@+id/widget_action" android:layout_width="match_parent" android:layout_height="48dp"
-        android:layout_marginTop="5dp" android:gravity="center" android:text="Открыть очередь"
-        android:background="@drawable/widget_queue_action" android:textColor="#121212" android:textSize="14sp" android:textStyle="bold"/>
-</LinearLayout>
+</FrameLayout>
