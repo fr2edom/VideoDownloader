@@ -276,3 +276,5 @@ CI 52922369595 completed successfully (commit fb69e20b3238ce41d466e64a66f23cdd3c
 - Добавлены JVM проверки безопасных имён, совпадения основ, уникальных суффиксов, нерекурсивного удаления, защиты чужих файлов и симлинков. CI, Android/SAF и устройство необходимо проверить.
 
 Local JVM: 40/40 new assertions passed using installed JDK21 compiler with Java 17 source/target; no Android runtime or SAF provider tested locally. Full CI pending.
+
+CI 52947913364 completed successfully (commit 34d7ca1cecd45d090140592026f9792c9118d640): 147 Python tests and 628 Java assertions, 775 total (40 new). Signed APK built and verified: ru.home.vidlode versionCode 47 versionName 1.2.0-alpha06-fix1, APK v2 signature true, signing certificate SHA-256 0421a5bef7fa2153240054ef6ca4a540a4650601aa13e5e3324b09e0d94779fa unchanged. Artifact VidLode-1.2.0-alpha06-fix1 ID 18321503889, archive 18,024,230 bytes. Real Android MediaStore/SAF publication, VLC behavior and device acceptance pending.
