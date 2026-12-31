@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
 <LinearLayout android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="top" android:orientation="vertical" android:padding="7dp" android:background="@drawable/widget_queue_background">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-    
-    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Скорость" android:textSize="11sp" android:textStyle="bold" android:textColor="#E6E6E6" android:includeFontPadding="false"/>
-    <TextView android:id="@+id/widget_updated" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#B9B9B9" android:textSize="10sp" android:includeFontPadding="false"/>
-</LinearLayout>
-    <TextView android:id="@+id/widget_speed" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="0 Б/с" android:textSize="18sp" android:textColor="#A8D85B" android:includeFontPadding="false" android:gravity="start" android:textStyle="bold"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" >
+<ImageView android:layout_width="15dp" android:layout_height="15dp" android:src="@drawable/ic_vidlode_notification" android:tint="#80B82D" android:contentDescription="@null" android:layout_marginEnd="5dp"/>
+<TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_height="wrap_content" android:text="Скорость" android:textSize="12sp" android:textColor="#F4F4F4" android:includeFontPadding="false" android:textStyle="bold" android:layout_weight="1" android:maxLines="1" android:ellipsize="end"/>
+</LinearLayout><TextView android:id="@+id/widget_speed" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0 Б/с" android:textSize="18sp" android:textColor="#F4F4F4" android:includeFontPadding="false" android:textStyle="bold" android:maxLines="1" android:layout_marginTop="3dp"/><ImageView android:id="@+id/widget_graph" android:layout_width="match_parent" android:layout_height="13dp" android:scaleType="fitXY" android:visibility="gone" android:contentDescription="График суммарной скорости"/>
 </LinearLayout>
 </FrameLayout>

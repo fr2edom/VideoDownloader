@@ -7,20 +7,23 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
+import android.os.Bundle;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import java.util.ArrayDeque;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
 import android.widget.Toast;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.Date;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Launcher widget, updated only by queue events and the already running watchdog. */
@@ -33,10 +36,10 @@ public class QueueWidget extends AppWidgetProvider {
     public static final class Controls extends QueueWidget {}
 
     private enum Kind {
-        DETAIL(QueueWidget.class,R.layout.widget_queue,true,true,true,true,true,true),
-        MINI(Mini.class,R.layout.widget_queue_mini,true,true,true,true,true,false),
-        SPEED(Speed.class,R.layout.widget_queue_speed,false,false,true,false,true,false),
-        PROGRESS(Progress.class,R.layout.widget_queue_progress,false,false,false,true,true,false),
+        DETAIL(QueueWidget.class,R.layout.widget_queue,true,true,true,true,false,true),
+        MINI(Mini.class,R.layout.widget_queue_mini,true,true,true,true,false,false),
+        SPEED(Speed.class,R.layout.widget_queue_speed,false,false,true,false,false,false),
+        PROGRESS(Progress.class,R.layout.widget_queue_progress,false,false,false,true,false,false),
         CONTROLS(Controls.class,R.layout.widget_queue_controls,false,false,false,false,false,true);
 
         final Class<? extends QueueWidget> receiver;
@@ -49,8 +52,14 @@ public class QueueWidget extends AppWidgetProvider {
         }
     }
     private static final class Target {
-        final int id; final Kind kind;
-        Target(int id,Kind kind){this.id=id;this.kind=kind;}
+        final int id; final Kind kind; final int width,height;
+        Target(int id,Kind kind,Bundle options){
+            this.id=id;this.kind=kind;
+            int w=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,0);
+            int h=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,0);
+            width=w>0?w:kind==Kind.DETAIL||kind==Kind.PROGRESS?250:110;
+            height=h>0?h:kind==Kind.DETAIL||kind==Kind.MINI?140:52;
+        }
     }
     private static final String PAUSE="ru.home.vidlode.widget.PAUSE";
     private static final String RESUME="ru.home.vidlode.widget.RESUME";
@@ -61,7 +70,40 @@ public class QueueWidget extends AppWidgetProvider {
     // Main looper only. Cache per instance so speed changes never redraw a
     // control-only widget, and deletion of one type cannot disable another.
     private static final Map<Integer,String> lastKeys=new HashMap<>();
-    private static long lastSample=-1;
+    private static long lastSample=-1,graphSample=-1;
+    private static final ArrayDeque<Double> speedHistory=new ArrayDeque<>();
+    private static volatile boolean queueFinished;
+    // Completion is a transient UI event, never inferred from deletion or empty queue.
+    static void queueChanged(){queueFinished=false;}
+    static void queueCompleted(){queueFinished=true;}
+    private static boolean graphFits(Target t,float scale){return t.kind==Kind.SPEED&&t.height>=64*scale&&t.width>=110;}
+    private static void collectGraph(boolean enabled,boolean transferring,boolean interactive,double speed,long now){
+        if(!enabled||!transferring||!interactive){speedHistory.clear();graphSample=-1;return;}
+        if(graphSample>=0&&now-graphSample<QueueWidgetPolicy.SAMPLE_MS)return;
+        if(graphSample>=0&&now-graphSample>15000)speedHistory.clear();
+        if(speedHistory.size()>=12)speedHistory.removeFirst();
+        speedHistory.addLast(Double.isFinite(speed)?Math.max(0,speed):0);
+        graphSample=now;
+    }
+    private static Bitmap drawGraph(int color){
+        Bitmap b=Bitmap.createBitmap(240,28,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(b);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.5f);
+        double max=1;for(double n:speedHistory)max=Math.max(max,n);
+        Path line=new Path();int i=0;
+        for(double n:speedHistory){
+            float x=2+236f*i/Math.max(1,speedHistory.size()-1),y=26-(float)(n/max*24);
+            if(i++==0)line.moveTo(x,y);else line.lineTo(x,y);
+        }
+        canvas.drawPath(line,paint);return b;
+    }
+    private static String etaText(long seconds){
+        if(seconds<0)return "—";
+        if(seconds<60)return "≈ "+seconds+" с";
+        if(seconds<3600)return "≈ "+((seconds+59)/60)+" мин";
+        if(seconds<86400)return "≈ "+(seconds/3600)+" ч "+(seconds%3600/60)+" мин";
+        return "≈ "+(seconds/86400)+" д "+(seconds%86400/3600)+" ч";
+    }
 
     private static Target[] installed(Context c){
         if(targets==null){
@@ -70,7 +112,7 @@ public class QueueWidget extends AppWidgetProvider {
             Set<Integer> live=new HashSet<>();
             for(Kind kind:Kind.values()){
                 for(int id:manager.getAppWidgetIds(new ComponentName(c,kind.receiver))){
-                    if(live.add(id))found.add(new Target(id,kind));
+                    if(live.add(id))found.add(new Target(id,kind,manager.getAppWidgetOptions(id)));
                 }
             }
             lastKeys.keySet().retainAll(live);
@@ -108,7 +150,7 @@ public class QueueWidget extends AppWidgetProvider {
 
     private static final class State {
         final QueueWidgetPolicy model=new QueueWidgetPolicy();
-        final boolean paused,engaged,blocked,searching,saving;
+        final boolean paused,engaged,blocked,searching,saving,failed;
         final int slots,draining;
         final String recovery;
         final double speed;
@@ -119,13 +161,22 @@ public class QueueWidget extends AppWidgetProvider {
             saving=DownloadService.anyPublishing();slots=DownloadService.slots(c);
             draining=DownloadService.slotDrainCount();recovery=DownloadService.waitingReason();
             speed=DownloadService.aggregateSpeed();
+            boolean errors=false;
             for(QueueStore.Job j:QueueStore.jobs(c)){
+                errors|=j.held&&!j.failure.isEmpty();
                 DownloadMetrics.Snapshot m=DownloadService.statsFor(c,j);
                 model.add(DownloadService.isRunning(j.taskId),j.held,m.loaded,m.total,j.estimatedBytes);
             }
+            failed=errors;
         }
         QueueWidgetPolicy.Action action(){return model.action(paused,engaged,blocked);}
-        String status(){return model.status(paused,engaged,blocked,saving,searching,recovery,draining);}
+        boolean transferring(){return !paused&&!blocked&&!searching&&!saving&&recovery.isEmpty()&&model.active>0;}
+        QueueWidgetPolicy.Tone tone(){return model.tone(paused,blocked,failed,transferring(),queueFinished);}
+        String status(){
+            if(model.count()==0&&!blocked&&queueFinished)return "Завершено";
+            if(failed&&model.active==0&&!paused&&!blocked&&model.waiting==0)return "Ошибка загрузки";
+            return model.status(paused,engaged,blocked,saving,searching,recovery,draining);
+        }
     }
     private static PendingIntent open(Context c){
         Intent i=new Intent(c,MainActivity.class).setAction(OPEN)
@@ -137,55 +188,90 @@ public class QueueWidget extends AppWidgetProvider {
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);
         return PendingIntent.getBroadcast(c,id,i,PendingIntent.FLAG_IMMUTABLE|flags);
     }
-    private static String time(){return new SimpleDateFormat("HH:mm",Locale.getDefault()).format(new Date());}
     private static void renderSafely(Context c,boolean force){
         try{render(c,force);}
         catch(RuntimeException e){lastKeys.clear();android.util.Log.w("VidLodeWidget","Update unavailable",e);}
     }
     private static void render(Context c,boolean force){
         Target[] installed=installed(c);
-        if(installed.length==0){lastKeys.clear();lastSample=-1;return;}
+        if(installed.length==0){lastKeys.clear();lastSample=-1;speedHistory.clear();graphSample=-1;return;}
+        WidgetAppearance appearance=new WidgetAppearance(c);
         State state=null;
         try{state=new State(c);}catch(RuntimeException e){android.util.Log.w("VidLodeWidget","Queue snapshot unavailable",e);}
         String status=state==null?"Очередь недоступна":state.status();
-        String counts=state==null?"Активно: — · Ожидают: — · Пауза: —":"Активно: "+state.model.active+"/"+state.slots+" · Ожидают: "+state.model.waiting+" · Пауза: "+state.model.held;
-        String miniCounts=state==null?"Активно — · Ждут —\nПауза —":state.model.active+"/"+state.slots+" активн. · "+state.model.waiting+" ждут\nНа паузе: "+state.model.held;
+        String counts=state==null?"Активно: — · Ожидают: — · Пауза: —":"Активно: "+state.model.active+"/"+state.slots+" · Ждут: "+state.model.waiting+" · Пауза: "+state.model.held;
+        String miniCounts=state==null?"Активно — · Ждут —":state.model.active+"/"+state.slots+" активн. · "+state.model.waiting+" ждут"+(state.model.held>0?" · "+state.model.held+" пауза":"");
         String speed=state==null?"—":ByteFormat.rate(state.speed);
         int percent=state==null?-1:state.model.percent();
-        String progress=percent<0?"Прогресс: —":"Прогресс: ≈ "+percent+"%";
-        String shortProgress=percent>=0?"≈ "+percent+"%":state==null?"Нет данных":state.model.count()==0?"Очередь пуста":"Размер неизвестен";
+        String shownProgress=percent>=0?"≈ "+percent+"%":state==null?"Нет данных":state.model.count()==0?status:"Размер неизвестен";
+        String volume=state==null?"—":state.model.count()==0?"0 Б":ByteFormat.size(state.model.received())+" / "+(state.model.expected()<0?"—":"≈ "+ByteFormat.size(state.model.expected()));
+        String eta=state==null?"—":etaText(state.model.eta(state.speed,state.transferring()));
+        QueueWidgetPolicy.Tone tone=state==null?QueueWidgetPolicy.Tone.ERROR:state.tone();
+        int accent=appearance.accent(tone);
         QueueWidgetPolicy.Action action=state==null?QueueWidgetPolicy.Action.OPEN:state.action();
-        String button=action==QueueWidgetPolicy.Action.PAUSE?"Пауза":action==QueueWidgetPolicy.Action.RESUME?"Продолжить":"Очередь";
+        String button=action==QueueWidgetPolicy.Action.PAUSE?"Ⅱ Пауза":action==QueueWidgetPolicy.Action.RESUME?"▶ Продолжить":"Очередь";
         String buttonDescription=action==QueueWidgetPolicy.Action.PAUSE?"Приостановить очередь":action==QueueWidgetPolicy.Action.RESUME?"Возобновить очередь":"Открыть очередь";
         AppWidgetManager manager=AppWidgetManager.getInstance(c);
-        String updated=time();
+        float scale=Math.max(1,c.getResources().getConfiguration().fontScale);
+        boolean hasGraph=false;
+        for(Target t:installed)if(graphFits(t,scale))hasGraph=true;
+        PowerManager power=c.getSystemService(PowerManager.class);
+        collectGraph(appearance.graph&&hasGraph,state!=null&&state.transferring(),power!=null&&power.isInteractive(),state==null?0:state.speed,SystemClock.elapsedRealtime());
+        String graphKey=speedHistory.toString();
+        Bitmap graph=null;
         PendingIntent open=open(c);
         for(Target target:installed){
             Kind kind=target.kind;
             int id=target.id;
             String shownCounts=kind==Kind.MINI?miniCounts:counts;
-            String shownProgress=kind==Kind.PROGRESS||kind==Kind.MINI?shortProgress:progress;
-            String key=kind.name()+"|"+(kind.status?status:"")+"|"+(kind.counts?shownCounts:"")+"|"
-                +(kind.speed?speed:"")+"|"+(kind.progress?shownProgress:"")+"|"+(kind.action?action:"");
+            boolean big=kind==Kind.DETAIL||kind==Kind.MINI;
+            boolean fitExtras=target.height>=((big?120:52)*scale);
+            boolean showVolume=appearance.volume&&kind.progress&&fitExtras;
+            boolean showEta=appearance.eta&&kind.progress&&fitExtras&&(kind!=Kind.MINI||target.height>=130*scale);
+            boolean showCounts=kind.counts&&appearance.counts;
+            boolean showGraph=appearance.graph&&graphFits(target,scale)&&speedHistory.size()>=2;
+            String key=kind.name()+"|"+(kind==Kind.CONTROLS?"":appearance.key()+"|"+tone)
+                +"|"+(kind.status?status:"")+"|"+(showCounts?shownCounts:"")
+                +"|"+(kind.speed?speed:"")+"|"+(kind.progress?shownProgress:"")
+                +"|"+(showVolume?volume:"")+"|"+(showEta?eta:"")+"|"+(showGraph?graphKey:"")+"|"+(kind.action?action:"");
             if(!force&&key.equals(lastKeys.get(id)))continue;
             try{
                 RemoteViews v=new RemoteViews(c.getPackageName(),kind.layout);
                 v.setOnClickPendingIntent(R.id.widget_root,open);
-                if(kind.status)v.setTextViewText(R.id.widget_status,status);
-                if(kind.counts)v.setTextViewText(R.id.widget_counts,shownCounts);
+                if(kind!=Kind.CONTROLS){
+                    v.setInt(R.id.widget_root,"setBackgroundResource",appearance.background());
+                    v.setTextColor(R.id.widget_title,appearance.primary());
+                }
+                if(kind.status){
+                    v.setTextViewText(R.id.widget_status,status);
+                    v.setTextColor(R.id.widget_status,accent);
+                }
+                if(kind.counts){
+                    v.setTextViewText(R.id.widget_counts,shownCounts);
+                    v.setTextColor(R.id.widget_counts,appearance.secondary());
+                    v.setViewVisibility(R.id.widget_counts,showCounts?View.VISIBLE:View.GONE);
+                }
                 if(kind.speed){
                     v.setTextViewText(R.id.widget_speed,speed);
+                    v.setTextColor(R.id.widget_speed,kind==Kind.SPEED?accent:appearance.primary());
                     v.setContentDescription(R.id.widget_speed,"Суммарная скорость: "+speed);
                 }
                 if(kind.progress){
                     v.setTextViewText(R.id.widget_progress_text,shownProgress);
+                    v.setTextColor(R.id.widget_progress_text,kind==Kind.PROGRESS?accent:appearance.primary());
                     v.setContentDescription(R.id.widget_progress_text,percent<0?shownProgress:"Прогресс: приблизительно "+percent+"%");
                     v.setProgressBar(R.id.widget_progress,100,Math.max(0,percent),false);
                     v.setViewVisibility(R.id.widget_progress,percent<0?View.INVISIBLE:View.VISIBLE);
+                    v.setTextViewText(R.id.widget_volume,volume);
+                    v.setTextColor(R.id.widget_volume,appearance.secondary());
+                    v.setViewVisibility(R.id.widget_volume,showVolume?View.VISIBLE:View.GONE);
+                    v.setTextViewText(R.id.widget_eta,kind==Kind.PROGRESS?eta:"Осталось: "+eta);
+                    v.setTextColor(R.id.widget_eta,appearance.secondary());
+                    v.setViewVisibility(R.id.widget_eta,showEta?View.VISIBLE:View.GONE);
                 }
-                if(kind.updated){
-                    v.setTextViewText(R.id.widget_updated,updated);
-                    v.setContentDescription(R.id.widget_updated,"Обновлено в "+updated);
+                if(kind==Kind.SPEED){
+                    v.setViewVisibility(R.id.widget_graph,showGraph?View.VISIBLE:View.GONE);
+                    if(showGraph){if(graph==null)graph=drawGraph(accent);v.setImageViewBitmap(R.id.widget_graph,graph);}
                 }
                 if(kind.action){
                     v.setTextViewText(R.id.widget_action,kind==Kind.CONTROLS?"VidLode\n"+button:button);
@@ -201,6 +287,9 @@ public class QueueWidget extends AppWidgetProvider {
             }
         }
         lastSample=SystemClock.elapsedRealtime();
+    }
+    @Override public void onAppWidgetOptionsChanged(Context c,AppWidgetManager manager,int id,Bundle options){
+        targets=null;renderSafely(c,true);
     }
     @Override public void onUpdate(Context c,AppWidgetManager manager,int[] added){
         targets=null;renderSafely(c,true);
@@ -241,3 +330,4 @@ public class QueueWidget extends AppWidgetProvider {
         }finally{renderSafely(c,true);}
     }
 }
+

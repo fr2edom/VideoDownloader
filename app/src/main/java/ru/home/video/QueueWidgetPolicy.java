@@ -17,6 +17,23 @@ final class QueueWidgetPolicy {
         if(expected<=0) unknown++;
         else total+=Math.max(received,expected);
     }
+    double received(){return loaded;}
+    double expected(){return count()==0||unknown>0||total<=0?-1:total;}
+    long eta(double rate, boolean transferring){
+        if(!transferring||active==0||held>0||expected()<0||!Double.isFinite(rate)||rate<=0||total<=loaded)return -1;
+        double seconds=Math.ceil((total-loaded)/rate);
+        return seconds>Long.MAX_VALUE?-1:Math.max(1,(long)seconds);
+    }
+    enum Tone { ACTIVE, PAUSED, COMPLETE, ERROR, WAITING, EMPTY }
+    Tone tone(boolean paused, boolean blocked, boolean failed, boolean transferring, boolean complete){
+        if(blocked)return Tone.ERROR;
+        if(count()==0)return complete?Tone.COMPLETE:Tone.EMPTY;
+        if(paused)return Tone.PAUSED;
+        if(transferring&&active>0)return Tone.ACTIVE;
+        if(failed)return Tone.ERROR;
+        if(held>0&&waiting==0&&active==0)return Tone.PAUSED;
+        return Tone.WAITING;
+    }
     int count(){return active+waiting+held;}
     int percent(){return count()==0||unknown>0||total<=0?-1:(int)Math.min(100,loaded*100.0/total);}
     Action action(boolean paused, boolean engaged, boolean blocked) {
@@ -43,3 +60,4 @@ final class QueueWidgetPolicy {
         return interactive&&widgetCount>0&&(last<0||now-last>=SAMPLE_MS);
     }
 }
+

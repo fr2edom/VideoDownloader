@@ -1,16 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
 <LinearLayout android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="top" android:orientation="vertical" android:padding="7dp" android:background="@drawable/widget_queue_background">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-    <ImageView android:layout_width="14dp" android:layout_height="14dp" android:src="@drawable/ic_vidlode_notification" android:tint="#80B82D" android:contentDescription="@null" android:layout_marginEnd="4dp"/>
-    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Прогресс" android:textSize="11sp" android:textStyle="bold" android:textColor="#E6E6E6" android:includeFontPadding="false"/>
-    <TextView android:id="@+id/widget_updated" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#B9B9B9" android:textSize="10sp" android:includeFontPadding="false"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" >
+<ImageView android:layout_width="14dp" android:layout_height="14dp" android:src="@drawable/ic_vidlode_notification" android:tint="#80B82D" android:contentDescription="@null" android:layout_marginEnd="5dp"/>
+<TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_height="wrap_content" android:text="Прогресс" android:textSize="11sp" android:textColor="#F4F4F4" android:includeFontPadding="false" android:textStyle="bold" android:layout_weight="1"/><TextView android:id="@+id/widget_progress_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textSize="13sp" android:textColor="#F4F4F4" android:includeFontPadding="false" android:textStyle="bold" android:maxLines="1"/>
+</LinearLayout><ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="3dp" android:max="100" android:progress="0" android:indeterminate="false" android:visibility="invisible" android:progressTint="#80B82D" android:progressBackgroundTint="#404040"/><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" >
+<TextView android:id="@+id/widget_volume" android:layout_width="0dp" android:layout_height="wrap_content" android:text="0 Б / —" android:textSize="10sp" android:textColor="#D0D0D0" android:includeFontPadding="false"  android:layout_weight="1" android:maxLines="1" android:ellipsize="end"/><TextView android:id="@+id/widget_eta" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textSize="10sp" android:textColor="#D0D0D0" android:includeFontPadding="false"  android:maxLines="1"/>
 </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="5dp">
-        <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="0dp" android:layout_weight="1" android:layout_height="7dp" android:layout_marginEnd="8dp" android:max="100" android:progress="0" android:indeterminate="false" android:visibility="invisible" android:progressTint="#80B82D" android:progressBackgroundTint="#404040"/>
-        <TextView android:id="@+id/widget_progress_text" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="Очередь пуста" android:textColor="#F4F4F4" android:textSize="14sp" android:textStyle="bold" android:includeFontPadding="false"/>
-    </LinearLayout>
 </LinearLayout>
 </FrameLayout>

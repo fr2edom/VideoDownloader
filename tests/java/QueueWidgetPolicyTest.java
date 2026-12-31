@@ -36,6 +36,29 @@ public class QueueWidgetPolicyTest {
   check(QueueWidgetPolicy.sampleDue(100,5100,true,2));
   check(!QueueWidgetPolicy.sampleDue(100,100000,false,2));
   check(!QueueWidgetPolicy.sampleDue(100,100000,true,0));
+  QueueWidgetPolicy eta=new QueueWidgetPolicy();
+  check(eta.expected()==-1);check(eta.eta(10,true)==-1);
+  eta.add(true,false,30,100,0);
+  check(eta.received()==30);check(eta.expected()==100);
+  check(eta.eta(10,true)==7);check(eta.eta(9,true)==8);
+  check(eta.eta(0,true)==-1);check(eta.eta(Double.NaN,true)==-1);
+  check(eta.eta(Double.POSITIVE_INFINITY,true)==-1);check(eta.eta(10,false)==-1);
+  check(eta.tone(false,false,false,true,false)==QueueWidgetPolicy.Tone.ACTIVE);
+  check(eta.tone(true,false,false,true,false)==QueueWidgetPolicy.Tone.PAUSED);
+  check(eta.tone(false,true,false,true,false)==QueueWidgetPolicy.Tone.ERROR);
+  check(eta.tone(false,false,false,false,false)==QueueWidgetPolicy.Tone.WAITING);
+  eta.add(false,false,20,0,100);
+  check(eta.received()==50);check(eta.expected()==200);check(eta.eta(10,true)==15);
+  eta.add(false,true,10,100,0);check(eta.eta(10,true)==-1);
+  check(held.tone(false,false,true,false,false)==QueueWidgetPolicy.Tone.ERROR);
+  check(held.tone(false,false,false,false,false)==QueueWidgetPolicy.Tone.PAUSED);
+  QueueWidgetPolicy empty=new QueueWidgetPolicy();
+  check(empty.tone(false,false,false,false,true)==QueueWidgetPolicy.Tone.COMPLETE);
+  check(empty.tone(false,false,false,false,false)==QueueWidgetPolicy.Tone.EMPTY);
+  check(q.expected()==-1);check(q.eta(10,true)==-1);
+  check(over.eta(10,true)==-1);
+  check(large.expected()>Long.MAX_VALUE);
   System.out.println("QueueWidgetPolicy: "+n+" checks passed");
  }
 }
+

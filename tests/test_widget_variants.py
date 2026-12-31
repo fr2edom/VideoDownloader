@@ -9,10 +9,10 @@ MAIN = ROOT / "app/src/main"
 RES = MAIN / "res"
 A = "{http://schemas.android.com/apk/res/android}"
 VARIANTS = {
-    "DETAIL": ("QueueWidget", "widget_queue", 4, 2, (True, True, True, True, True, True)),
-    "MINI": ("Mini", "widget_queue_mini", 2, 2, (True, True, True, True, True, False)),
-    "SPEED": ("Speed", "widget_queue_speed", 2, 1, (False, False, True, False, True, False)),
-    "PROGRESS": ("Progress", "widget_queue_progress", 4, 1, (False, False, False, True, True, False)),
+    "DETAIL": ("QueueWidget", "widget_queue", 4, 2, (True, True, True, True, False, True)),
+    "MINI": ("Mini", "widget_queue_mini", 2, 2, (True, True, True, True, False, False)),
+    "SPEED": ("Speed", "widget_queue_speed", 2, 1, (False, False, True, False, False, False)),
+    "PROGRESS": ("Progress", "widget_queue_progress", 4, 1, (False, False, False, True, False, False)),
     "CONTROLS": ("Controls", "widget_queue_controls", 2, 1, (False, False, False, False, False, True)),
 }
 FIELDS = [
@@ -99,3 +99,4 @@ class WidgetVariantsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
