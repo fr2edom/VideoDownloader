@@ -34,13 +34,17 @@ public class QueueWidget extends AppWidgetProvider {
     public static final class Speed extends QueueWidget {}
     public static final class Progress extends QueueWidget {}
     public static final class Controls extends QueueWidget {}
+    public static final class Add extends QueueWidget {}
+    public static final class Library extends QueueWidget {}
 
     enum Kind {
         DETAIL(QueueWidget.class,R.layout.widget_queue,true,true,true,true,false,true),
         MINI(Mini.class,R.layout.widget_queue_mini,true,true,true,true,false,false),
         SPEED(Speed.class,R.layout.widget_queue_speed,false,false,true,false,false,false),
         PROGRESS(Progress.class,R.layout.widget_queue_progress,false,false,false,true,false,false),
-        CONTROLS(Controls.class,R.layout.widget_queue_controls,false,false,false,false,false,true);
+        CONTROLS(Controls.class,R.layout.widget_queue_controls,false,false,false,false,false,true),
+        ADD(Add.class,R.layout.widget_home_add,false,false,false,false,false,false),
+        LIBRARY(Library.class,R.layout.widget_home_library,false,false,false,false,false,false);
 
         final Class<? extends QueueWidget> receiver;
         final int layout;
@@ -50,12 +54,15 @@ public class QueueWidget extends AppWidgetProvider {
             this.receiver=receiver;this.layout=layout;this.status=status;this.counts=counts;
             this.speed=speed;this.progress=progress;this.updated=updated;this.action=action;
         }
+        boolean home(){return this==ADD||this==LIBRARY;}
         String title(){
             switch(this){
                 case DETAIL:return "VidLode — Очередь";
                 case MINI:return "VidLode — Мини-очередь";
                 case SPEED:return "VidLode — Скорость";
                 case PROGRESS:return "VidLode — Прогресс";
+                case ADD:return "VidLode — Добавить ссылку";
+                case LIBRARY:return "VidLode — Медиатека";
                 default:return "VidLode — Управление";
             }
         }
@@ -66,13 +73,27 @@ public class QueueWidget extends AppWidgetProvider {
             this.id=id;this.kind=kind;
             int w=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,0);
             int h=options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,0);
-            width=w>0?w:kind==Kind.DETAIL||kind==Kind.PROGRESS?250:110;
+            width=w>0?w:kind==Kind.DETAIL||kind==Kind.PROGRESS||kind==Kind.ADD?250:110;
             height=h>0?h:kind==Kind.DETAIL||kind==Kind.MINI?140:52;
         }
     }
     private static final String PAUSE="ru.home.vidlode.widget.PAUSE";
     private static final String RESUME="ru.home.vidlode.widget.RESUME";
     static final String OPEN="ru.home.vidlode.widget.OPEN";
+    static final String OPEN_ADD="ru.home.vidlode.widget.ADD";
+    static final String OPEN_PASTE="ru.home.vidlode.widget.PASTE";
+    static final String OPEN_LIBRARY="ru.home.vidlode.widget.LIBRARY";
+    private static volatile boolean libraryDirty=true;
+    private static int libraryCount=-1;
+    static void historyChanged(Context c){
+        libraryDirty=true;
+        Target[] known=targets;
+        if(known!=null){
+            boolean present=false;for(Target t:known)if(t.kind==Kind.LIBRARY){present=true;break;}
+            if(!present)return;
+        }
+        request(c);
+    }
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final AtomicBoolean POSTED=new AtomicBoolean();
     private static volatile Target[] targets;
@@ -201,10 +222,11 @@ public class QueueWidget extends AppWidgetProvider {
             return model.status(paused,engaged,blocked,saving,searching,recovery,draining);
         }
     }
-    private static PendingIntent open(Context c){
-        Intent i=new Intent(c,MainActivity.class).setAction(OPEN)
+    private static PendingIntent open(Context c){return open(c,OPEN,91);}
+    private static PendingIntent open(Context c,String action,int requestCode){
+        Intent i=new Intent(c,MainActivity.class).setAction(action)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        return PendingIntent.getActivity(c,91,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        return PendingIntent.getActivity(c,requestCode,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
     }
     private static PendingIntent command(Context c,int id,String action,int flags){
         Intent i=new Intent(c,QueueWidget.class).setAction(action)
@@ -215,9 +237,57 @@ public class QueueWidget extends AppWidgetProvider {
         try{render(c,force);}
         catch(RuntimeException e){lastKeys.clear();android.util.Log.w("VidLodeWidget","Update unavailable",e);}
     }
+    // Home shortcuts never read the clipboard, start a transfer, or probe media files.
+    // Count is the number of history records (including unavailable files), not a disk scan.
+    private static void renderHome(Context c,Target[] all,boolean force){
+        boolean hasHome=false;for(Target t:all)if(t.kind.home()){hasHome=true;break;}
+        if(!hasHome)return;
+        AppWidgetManager manager=AppWidgetManager.getInstance(c);
+        boolean needCount=false;
+        for(Target t:all)if(t.kind==Kind.LIBRARY&&WidgetAppearance.read(c,t.id).counts){needCount=true;break;}
+        if(needCount&&(force||libraryDirty)){
+            libraryDirty=false;
+            try{libraryCount=HistoryStore.widgetCount(c);}catch(RuntimeException e){libraryCount=-1;}
+        }
+        for(Target t:all){
+            if(!t.kind.home())continue;
+            try{
+                WidgetAppearance style=WidgetAppearance.read(c,t.id);
+                String count=libraryCount<0?"Нет данных":"Записей: "+libraryCount;
+                String key=t.kind.name()+"|"+style.key()+"|"+(t.kind==Kind.LIBRARY&&style.counts?count:"");
+                if(!force&&key.equals(lastKeys.get(t.id)))continue;
+                RemoteViews v=new RemoteViews(c.getPackageName(),t.kind.layout);
+                v.setInt(R.id.widget_root,"setBackgroundResource",style.background());
+                if(t.kind==Kind.ADD){
+                    PendingIntent manual=open(c,OPEN_ADD,92);
+                    v.setOnClickPendingIntent(R.id.widget_root,manual);
+                    v.setOnClickPendingIntent(R.id.widget_manual,manual);
+                    v.setOnClickPendingIntent(R.id.widget_paste,open(c,OPEN_PASTE,93));
+                    v.setTextColor(R.id.widget_manual,style.primary());
+                    v.setInt(R.id.widget_paste,"setBackgroundResource",style.actionBackground());
+                    v.setTextColor(R.id.widget_paste,style.actionText());
+                }else{
+                    v.setOnClickPendingIntent(R.id.widget_root,open(c,OPEN_LIBRARY,94));
+                    v.setTextColor(R.id.widget_title,style.primary());
+                    v.setTextViewText(R.id.widget_library_count,count);
+                    v.setTextColor(R.id.widget_library_count,style.secondary());
+                    v.setViewVisibility(R.id.widget_library_count,style.counts?View.VISIBLE:View.GONE);
+                }
+                manager.updateAppWidget(t.id,v);
+                lastKeys.put(t.id,key);
+            }catch(RuntimeException e){
+                lastKeys.remove(t.id);
+                android.util.Log.w("VidLodeWidget","Home widget update unavailable",e);
+            }
+        }
+    }
     private static void render(Context c,boolean force){
         Target[] installed=installed(c);
-        if(installed.length==0){lastKeys.clear();lastSample=-1;speedHistory.clear();graphSample=-1;return;}
+        renderHome(c,installed,force);
+        ArrayList<Target> queueTargets=new ArrayList<>();
+        for(Target t:installed)if(!t.kind.home())queueTargets.add(t);
+        installed=queueTargets.toArray(new Target[0]);
+        if(installed.length==0){lastSample=-1;speedHistory.clear();graphSample=-1;return;}
         State state=null;
         try{state=new State(c);}catch(RuntimeException e){android.util.Log.w("VidLodeWidget","Queue snapshot unavailable",e);}
         String status=state==null?"Очередь недоступна":state.status();
@@ -364,5 +434,6 @@ public class QueueWidget extends AppWidgetProvider {
         }finally{renderSafely(c,true);}
     }
 }
+
 
 

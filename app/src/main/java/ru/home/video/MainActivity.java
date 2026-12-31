@@ -65,22 +65,45 @@ public class MainActivity extends Activity {
  url.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){if(!retryRecordId.isEmpty()){retryRecordId="";retryFormat="";retrySubtitle="";refreshAddCategory();}if(!busy)emptyResult();}public void afterTextChanged(android.text.Editable e){}});emptyResult(); }
  void emptyResult(){subtitleOptions.clear();selectedSubtitle="";subtitleMissing=false;ids.clear();sizes.clear();sizeKinds.clear();inspected="";result.removeAllViews();result.setGravity(android.view.Gravity.CENTER);ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ui_film);icon.setColorFilter(0xff606060);result.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));TextView hint=text("Здесь появится информация о видео после поиска",14);hint.setGravity(android.view.Gravity.CENTER);hint.setTextColor(0xff888888);hint.setPadding(0,dp(12),0,0);result.addView(hint);}
  void showAdd(){if(library!=null)library.setVisible(false);adding=true;settings=false;manager.setVisibility(View.GONE);formView.setVisibility(View.GONE);addScreen.setVisibility(View.VISIBLE);refreshAddCategory();updateNav();}
- @Override protected void onNewIntent(android.content.Intent intent){super.onNewIntent(intent);setIntent(intent);sync();shortcut(intent);receiveShare(intent);}
+ @Override protected void onNewIntent(android.content.Intent intent){super.onNewIntent(intent);setIntent(intent);widgetPastePending=false;sync();shortcut(intent);receiveShare(intent);}
  void receiveShare(android.content.Intent intent){
   if(intent==null||!android.content.Intent.ACTION_SEND.equals(intent.getAction()))return;
   CharSequence text=intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT);
   intent.setAction(null);intent.removeExtra(android.content.Intent.EXTRA_TEXT);
   
+  String candidate=supportedLink(text);
+  if(candidate!=null){queueLink(candidate);return;}
+  Toast.makeText(this,"Поддерживаемая HTTPS-ссылка не найдена",Toast.LENGTH_LONG).show();
+ }
+ private static String supportedLink(CharSequence text){
   if(text!=null){java.util.regex.Matcher m=android.util.Patterns.WEB_URL.matcher(text);while(m.find()){
    String candidate=m.group().replaceAll("[.,;!?)]+$", "");
    Uri parsed=Uri.parse(candidate);String host=parsed.getHost();
    if(!"https".equalsIgnoreCase(parsed.getScheme())||host==null)continue;
    host=host.toLowerCase(java.util.Locale.ROOT);
    for(String domain:new String[]{"vk.ru","vk.com","vkvideo.ru","ok.ru","rutube.ru"}){
-    if(host.equals(domain)||host.endsWith("."+domain)){if(busy||DownloadService.active)queueLink(candidate);else{queueLink(candidate);}return;}
+    if(host.equals(domain)||host.endsWith("."+domain))return candidate;
    }
   }}
-  Toast.makeText(this,"Поддерживаемая HTTPS-ссылка не найдена",Toast.LENGTH_LONG).show();
+  return null;
+ }
+ private boolean widgetPastePending;
+ private void pasteFromWidget(){
+  if(!widgetPastePending||!hasWindowFocus()||isFinishing()||isDestroyed())return;
+  widgetPastePending=false;
+  if(busy){Toast.makeText(this,"Дождитесь завершения поиска",Toast.LENGTH_SHORT).show();return;}
+  String candidate=null;
+  try{
+   android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+   android.content.ClipData clip=clipboard==null?null:clipboard.getPrimaryClip();
+   if(clip!=null&&clip.getItemCount()>0)candidate=supportedLink(clip.getItemAt(0).getText());
+  }catch(RuntimeException e){android.util.Log.w("VidLodeWidget","Clipboard unavailable");}
+  if(candidate!=null)url.setText(candidate);
+  else Toast.makeText(this,"В буфере обмена нет поддерживаемой HTTPS-ссылки",Toast.LENGTH_LONG).show();
+ }
+ @Override public void onWindowFocusChanged(boolean focused){
+  super.onWindowFocusChanged(focused);
+  if(focused)pasteFromWidget();
  }
  void setBusy(boolean b){busy=b;paste.setEnabled(!b);erase.setEnabled(!b);inspect.setEnabled(!b);url.setEnabled(!b);cancel.setEnabled(b);if(categoryChoice!=null)categoryChoice.setEnabled(!b&&retryRecordId.isEmpty());}
  Button categoryChoice;
@@ -144,7 +167,7 @@ public class MainActivity extends Activity {
  final Runnable tick=new Runnable(){public void run(){sync();refreshManager();checkFolderDialog();handler.postDelayed(this,history&&!settings&&!adding?1000:300);}};
  @Override protected void onStart(){super.onStart();QueueWidget.request(this);activityStarted=true;checkStartupFolder();handler.removeCallbacks(tick);handler.post(tick);}
  @Override protected void onDestroy(){cancelledGeneration=searchGeneration;finishSearch(searchGeneration,"destroyed");if(library!=null)library.close();super.onDestroy();}
- @Override protected void onStop(){activityStarted=false;handler.removeCallbacks(tick);if(library!=null)library.setVisible(false);super.onStop();}
+ @Override protected void onStop(){widgetPastePending=false;activityStarted=false;handler.removeCallbacks(tick);if(library!=null)library.setVisible(false);super.onStop();}
  void sync(){boolean running=DownloadService.active;if(!running&&QueueStore.jobs(this).isEmpty()&&QueueStore.paused(this))QueueStore.resume(this);if(DownloadService.generation!=seen){seen=DownloadService.generation;lastError="";}if(!DownloadService.errorLog.isEmpty())lastError=DownloadService.errorLog;}
  String retryRecordId="", retryFormat="", retrySubtitle="", inspectedVideoId="";
  final ArrayList<String> subtitleOptions=new ArrayList<>();
@@ -372,6 +395,7 @@ public class MainActivity extends Activity {
  void updateNav(){int selected=settings?0:adding?1:history?3:2;for(int i=0;i<4;i++){if(navLabels[i]==null)continue;int color=i==selected?0xff80b82d:0xffbdbdbd;navLabels[i].setTextColor(color);navIcons[i].setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(color));}queueTab.setText("Очередь ("+QueueStore.jobs(this).size()+")");historyTab.setText("Медиа ("+HistoryStore.count(this)+")");}
  void showManager(){settings=false;adding=false;addScreen.setVisibility(View.GONE);formView.setVisibility(View.GONE);manager.setVisibility(View.VISIBLE);signature="";refreshManager();}
  void selectManager(boolean media){
+  widgetPastePending=false;
   if(history!=media){if(history)mediaQuery=search.getText().toString();else queueQuery=search.getText().toString();history=media;
    switchingSearch=true;search.setText(media?mediaQuery:queueQuery);search.setVisibility(search.length()>0?View.VISIBLE:View.GONE);switchingSearch=false;
   }
@@ -432,7 +456,7 @@ public class MainActivity extends Activity {
  void checkFolderDialog(){if(!QueueStore.blocked(this)||folderPrompted||folderPicking||folderChecking||isFinishing()||isDestroyed()||DownloadService.active)return;folderPrompted=true;String old=QueueStore.blockedFolder(this);menu("Папка недоступна","Выбранная папка отсутствует или недоступна для записи.\n\n"+FolderAccess.label(old)+"\n\nВыберите новую папку. Настройки и незавершённые задания будут обновлены.",new String[]{"Выбрать новую папку","Повторить проверку","Отмена"},new int[]{R.drawable.ui_folder,R.drawable.ui_search,R.drawable.ui_close},new boolean[]{true,true,true},w->{if(w==0){folderPicking=true;android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE);i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION|android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION|android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);try{startActivityForResult(i,43);}catch(Exception e){folderPicking=false;Toast.makeText(this,"Не удалось открыть выбор папки",Toast.LENGTH_LONG).show();}}else if(w==1)validateFolder(old,true);});}
  void validateFolder(String value,boolean recovery){if(folderChecking)return;folderChecking=true;new Thread(()->{try{FolderAccess.verify(this,value);runOnUiThread(()->{folderChecking=false;try{if(recovery||QueueStore.blocked(this)){String old=QueueStore.blockedFolder(this);QueueStore.recover(this,old,value);}else if(!QueueStore.prefs(this).edit().putString("folder",value).commit())throw new IOException("Не удалось сохранить настройки");folderText.setText(folderLabel());folderPrompted=false;if(!QueueStore.paused(this)&&!DownloadService.active)startQueue();refreshManager();}catch(Exception e){Toast.makeText(this,"Не удалось сохранить папку",Toast.LENGTH_LONG).show();}});}catch(Exception e){runOnUiThread(()->{folderChecking=false;folderPrompted=false;Toast.makeText(this,"Нет доступа к папке",Toast.LENGTH_LONG).show();});}}).start();}
  @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(request==44){if(result==RESULT_OK&&data!=null&&data.getData()!=null){Uri target=data.getData();new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Нет доступа к файлу");QueueDiagnostics.export(this,out);runOnUiThread(()->Toast.makeText(this,"Журнал сохранён",Toast.LENGTH_SHORT).show());}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Не удалось сохранить журнал",Toast.LENGTH_LONG).show());}}).start();}return;}if(request!=42&&request!=43)return;folderPicking=false;if(result!=RESULT_OK||data==null||data.getData()==null)return;try{Uri u=data.getData();int flags=data.getFlags()&(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION|android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);if((flags&android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0)throw new IOException("Нет разрешения на запись");getContentResolver().takePersistableUriPermission(u,flags);validateFolder(u.toString(),request==43);}catch(Exception e){Toast.makeText(this,"Нет доступа к папке",Toast.LENGTH_LONG).show();}}
- boolean shortcut(android.content.Intent intent){if(intent==null)return false;String a=intent.getAction();if(QueueWidget.OPEN.equals(a)){showQueue();}else if("ru.home.vidlode.ADD".equals(a)){showAdd();url.post(()->{if(!busy)paste.performClick();});}else if("ru.home.vidlode.STOP".equals(a)){DownloadService.requestPause(this);finish();}else if("ru.home.vidlode.RESUME".equals(a)){QueueStore.resumeAll(this);startQueue();if(!QueueStore.blocked(this))finish();}else return false;intent.setAction(null);return true;}
+ boolean shortcut(android.content.Intent intent){if(intent==null)return false;String a=intent.getAction();if(QueueWidget.OPEN.equals(a)){showQueue();}else if(QueueWidget.OPEN_LIBRARY.equals(a)){selectManager(true);}else if(QueueWidget.OPEN_ADD.equals(a)){showAdd();}else if(QueueWidget.OPEN_PASTE.equals(a)){showAdd();widgetPastePending=true;url.post(()->pasteFromWidget());}else if("ru.home.vidlode.ADD".equals(a)){showAdd();url.post(()->{if(!busy)paste.performClick();});}else if("ru.home.vidlode.STOP".equals(a)){DownloadService.requestPause(this);finish();}else if("ru.home.vidlode.RESUME".equals(a)){QueueStore.resumeAll(this);startQueue();if(!QueueStore.blocked(this))finish();}else return false;intent.setAction(null);return true;}
  void removeJob(QueueStore.Job job){
   if(QueueStore.index(this,job)<0)return;DownloadService.Worker w=DownloadService.worker(job.taskId);
   if(w!=null){
@@ -447,4 +471,5 @@ public class MainActivity extends Activity {
  void deleteTree(File f){File[] children=f.listFiles();if(children!=null)for(File c:children)deleteTree(c);f.delete();}
  void error(Exception e){runOnUiThread(()->{setBusy(false);lastError=android.util.Log.getStackTraceString(e);progress.setProgress(0);details.setText("");String m=e.getMessage();String low=lastError.toLowerCase(java.util.Locale.ROOT);String friendly=low.contains("only available to followers")?"Видео доступно только подписчикам":low.contains("incompleteread")?"Сервер передал неполный ответ. Повторите поиск позже.":low.contains("unsupported url")?(low.contains("ok.ru/clip/")?"Не удалось обработать ссылку OK Клипа":"Ссылка пока не поддерживается"):(low.contains("no address associated")||low.contains("name resolution"))?"Ошибка DNS. Повторите скачивание той же ссылки и качества.":low.contains("timed out")?"Превышено время ожидания ответа":low.contains("загрузка отменена")?"Загрузка отменена":(m==null?e.toString():m.substring(Math.max(0,m.length()-350)));status.setText(friendly+"\nСообщить об ошибке можно в настройках.");});}
 }
+
 

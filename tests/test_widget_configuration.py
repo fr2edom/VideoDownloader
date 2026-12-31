@@ -8,7 +8,7 @@ MAIN=ROOT/'app/src/main'
 RES=MAIN/'res'
 JAVA=MAIN/'java/ru/home/video'
 A='{http://schemas.android.com/apk/res/android}'
-NAMES=('widget_queue','widget_queue_mini','widget_queue_progress','widget_queue_speed','widget_queue_controls')
+NAMES=('widget_queue','widget_queue_mini','widget_queue_progress','widget_queue_speed','widget_queue_controls','widget_home_add','widget_home_library')
 
 class WidgetConfigurationTests(unittest.TestCase):
     def setUp(self):
@@ -16,7 +16,7 @@ class WidgetConfigurationTests(unittest.TestCase):
         self.widget=(JAVA/'QueueWidget.java').read_text()
         self.appearance=(JAVA/'WidgetAppearance.java').read_text()
 
-    def test_all_five_configurable(self):
+    def test_all_seven_configurable(self):
         for name in NAMES:
             xml=ET.parse(RES/'xml'/f'{name}_info.xml').getroot()
             self.assertEqual(xml.get(A+'configure'),'ru.home.video.WidgetConfigActivity')
@@ -54,7 +54,7 @@ class WidgetConfigurationTests(unittest.TestCase):
         self.assertIn('if(kind.counts)counts=check',self.cfg)
         self.assertIn('if(kind==QueueWidget.Kind.SPEED)graph=check',self.cfg)
         self.assertIn('if(kind!=QueueWidget.Kind.CONTROLS)colors=check',self.cfg)
-        self.assertIn('if(kind.action)',self.cfg)
+        self.assertIn('if(kind.action||kind==QueueWidget.Kind.ADD)',self.cfg)
 
     def test_isolated_rendering(self):
         self.assertIn('WidgetAppearance.read(c,t.id)',self.widget)
@@ -78,3 +78,4 @@ class WidgetConfigurationTests(unittest.TestCase):
             self.assertIn('R.drawable.'+name,self.appearance)
 
 if __name__=='__main__':unittest.main()
+

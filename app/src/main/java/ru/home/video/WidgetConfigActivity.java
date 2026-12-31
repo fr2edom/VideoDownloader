@@ -45,7 +45,7 @@ public final class WidgetConfigActivity extends Activity {
         BrandUi.heading(this,appearance,"Оформление");
         theme=choices(appearance,"Тема",new String[]{"Тёмная","Светлая","AMOLED"},draft.theme);
         opacity=choices(appearance,"Непрозрачность фона",new String[]{"100%","85%","65%"},draft.opacity);
-        if(kind!=QueueWidget.Kind.CONTROLS){
+        if(!kind.home()&&kind!=QueueWidget.Kind.CONTROLS){
             LinearLayout display=BrandUi.card(this,body);
             BrandUi.heading(this,display,"Отображение");
             if(kind.progress){
@@ -56,7 +56,12 @@ public final class WidgetConfigActivity extends Activity {
             if(kind==QueueWidget.Kind.SPEED)graph=check(display,"График суммарной скорости",draft.graph);
             if(kind!=QueueWidget.Kind.CONTROLS)colors=check(display,"Цветовая индикация состояния",draft.stateColors);
         }
-        if(kind.action){
+        if(kind==QueueWidget.Kind.LIBRARY){
+            LinearLayout display=BrandUi.card(this,body);
+            BrandUi.heading(this,display,"Отображение");
+            counts=check(display,"Количество записей",draft.counts);
+        }
+        if(kind.action||kind==QueueWidget.Kind.ADD){
             LinearLayout control=BrandUi.card(this,body);
             BrandUi.heading(this,control,"Управление");
             green=check(control,"Фирменная зелёная кнопка",draft.greenAction);
@@ -130,4 +135,5 @@ public final class WidgetConfigActivity extends Activity {
         if(theme!=null)out.putString("draft",draft().key());
     }
 }
+
 

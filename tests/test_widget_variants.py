@@ -26,15 +26,15 @@ class WidgetVariantsTests(unittest.TestCase):
         self.source = (MAIN / "java/ru/home/video/QueueWidget.java").read_text(encoding="utf-8")
         self.manifest = ET.parse(MAIN / "AndroidManifest.xml").getroot()
 
-    def test_five_distinct_nonexported_receivers(self):
+    def test_seven_distinct_nonexported_receivers(self):
         receivers = [r for r in self.manifest.findall("application/receiver")
                      if any(m.get(A + "name") == "android.appwidget.provider" for m in r.findall("meta-data"))]
-        self.assertEqual(len(receivers), 5)
+        self.assertEqual(len(receivers), 7)
         names = {r.get(A + "name") for r in receivers}
         self.assertEqual(names, {"ru.home.video.QueueWidget" if cls == "QueueWidget"
                                  else "ru.home.video.QueueWidget$" + cls
-                                 for cls, _, _, _, _ in VARIANTS.values()})
-        self.assertEqual(len({r.get(A + "label") for r in receivers}), 5)
+                                 for cls, _, _, _, _ in VARIANTS.values()} | {"ru.home.video.QueueWidget$Add", "ru.home.video.QueueWidget$Library"})
+        self.assertEqual(len({r.get(A + "label") for r in receivers}), 7)
         for r in receivers:
             self.assertEqual(r.get(A + "exported"), "false")
             self.assertTrue(any(x.get(A + "name") == "android.appwidget.action.APPWIDGET_UPDATE"
@@ -99,4 +99,5 @@ class WidgetVariantsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 

@@ -34,7 +34,7 @@ class WidgetLayoutTests(unittest.TestCase):
     def test_all_remoteviews_references_exist(self):
         source = (ROOT / "app/src/main/java/ru/home/video/QueueWidget.java").read_text(encoding="utf-8")
         ids = {x.get(A + "id", "").removeprefix("@+id/") for x in self.layout.iter()}
-        self.assertTrue((set(re.findall(r"R\.id\.(widget_\w+)", source)) - {"widget_graph"}).issubset(ids))
+        self.assertTrue((set(re.findall(r"R\.id\.(widget_\w+)", source.split("private static void render(Context",1)[1])) - {"widget_graph"}).issubset(ids))
         self.assertNotIn("widget_held", ids)
 
     def test_action_and_metrics_share_one_row(self):
@@ -50,4 +50,5 @@ class WidgetLayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
