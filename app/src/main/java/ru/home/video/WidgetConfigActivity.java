@@ -6,7 +6,8 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.Switch;
+import android.content.res.ColorStateList;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -20,7 +21,7 @@ public final class WidgetConfigActivity extends Activity {
     private QueueWidget.Kind kind;
     private WidgetStyle initial;
     private RadioGroup theme,opacity;
-    private CheckBox volume,eta,graph,counts,colors,green;
+    private Switch volume,eta,graph,counts,colors,green;
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -31,62 +32,76 @@ public final class WidgetConfigActivity extends Activity {
         initial=WidgetAppearance.read(this,widgetId);
         WidgetStyle draft=saved==null?initial:WidgetStyle.decode(saved.getString("draft"),initial);
         setTitle("Настройки виджета");
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        // Keep the save/cancel buttons reachable in landscape and at large font scales.
+        LinearLayout root=BrandUi.column(this);root.setBackgroundColor(BrandUi.BACKGROUND);BrandUi.insets(root);
+        root.addView(BrandUi.header(this,"Настройки виджета"));
+        // Keep save/cancel reachable while scrolling in landscape and at large font scales.
         ScrollView scroll=new ScrollView(this);
-        LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
-        int inset=dp(16);body.setPadding(inset,inset,inset,inset);scroll.addView(body);
+        LinearLayout body=BrandUi.column(this);
+        int inset=dp(12);body.setPadding(inset,inset,inset,inset);scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        TextView title=new TextView(this);title.setText(kind.title());title.setTextSize(21);body.addView(title);
-        theme=choices(body,"Тема",new String[]{"Тёмная","Светлая","AMOLED"},draft.theme);
-        opacity=choices(body,"Непрозрачность фона",new String[]{"100%","85%","65%"},draft.opacity);
-        if(kind.progress){
-            volume=check(body,"Объём загрузки",draft.volume);
-            eta=check(body,"Оставшееся время",draft.eta);
+        TextView title=BrandUi.text(this,kind.title(),18,BrandUi.TEXT,true);
+        title.setPadding(dp(4),0,dp(4),dp(12));body.addView(title);
+        LinearLayout appearance=BrandUi.card(this,body);
+        BrandUi.heading(this,appearance,"Оформление");
+        theme=choices(appearance,"Тема",new String[]{"Тёмная","Светлая","AMOLED"},draft.theme);
+        opacity=choices(appearance,"Непрозрачность фона",new String[]{"100%","85%","65%"},draft.opacity);
+        if(kind!=QueueWidget.Kind.CONTROLS){
+            LinearLayout display=BrandUi.card(this,body);
+            BrandUi.heading(this,display,"Отображение");
+            if(kind.progress){
+                volume=check(display,"Объём загрузки",draft.volume);
+                eta=check(display,"Оставшееся время",draft.eta);
+            }
+            if(kind.counts)counts=check(display,"Количество заданий",draft.counts);
+            if(kind==QueueWidget.Kind.SPEED)graph=check(display,"График суммарной скорости",draft.graph);
+            if(kind!=QueueWidget.Kind.CONTROLS)colors=check(display,"Цветовая индикация состояния",draft.stateColors);
         }
-        if(kind.counts)counts=check(body,"Количество заданий",draft.counts);
-        if(kind==QueueWidget.Kind.SPEED)graph=check(body,"График суммарной скорости",draft.graph);
-        if(kind!=QueueWidget.Kind.CONTROLS)colors=check(body,"Цветовая индикация состояния",draft.stateColors);
         if(kind.action){
-            green=check(body,"Фирменная зелёная кнопка",draft.greenAction);
-            TextView note=new TextView(this);note.setText("Если отключено, цвет кнопки соответствует выбранной теме.");body.addView(note);
+            LinearLayout control=BrandUi.card(this,body);
+            BrandUi.heading(this,control,"Управление");
+            green=check(control,"Фирменная зелёная кнопка",draft.greenAction);
+            TextView note=BrandUi.text(this,"Если отключено, цвет кнопки соответствует выбранной теме.",12,BrandUi.MUTED,false);
+            note.setPadding(0,dp(4),0,0);control.addView(note);
         }
-        Button reset=new Button(this);reset.setText("По умолчанию");body.addView(reset);
+        Button reset=BrandUi.button(this,"По умолчанию",R.drawable.ui_refresh,false);body.addView(reset);
         reset.setOnClickListener(v->applyToForm(WidgetStyle.defaults()));
-        LinearLayout actions=new LinearLayout(this);actions.setPadding(dp(8),0,dp(8),dp(8));
-        Button cancel=new Button(this);cancel.setText("Отмена");Button save=new Button(this);save.setText("Сохранить");
-        actions.addView(cancel,new LinearLayout.LayoutParams(0,-2,1));
-        actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));
-        root.addView(actions);
-        root.setOnApplyWindowInsetsListener((view,insets)->{
-            if(android.os.Build.VERSION.SDK_INT>=30){
-                android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout());
-                view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
-            }else view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-            return insets;
-        });
+        BrandUi.divider(this,root);
+        Button cancel=BrandUi.button(this,"Отмена",R.drawable.ui_close,false);
+        Button save=BrandUi.button(this,"Сохранить",0,true);
+        LinearLayout actions=BrandUi.actions(this,cancel,save);actions.setBackgroundColor(BrandUi.HEADER);
+        actions.setPadding(inset,dp(8),inset,dp(8));root.addView(actions,new LinearLayout.LayoutParams(-1,-2));
         cancel.setOnClickListener(v->finish());
         save.setOnClickListener(v->save());
-        setContentView(root);
+        setContentView(root);root.requestApplyInsets();
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private Intent result(){return new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,widgetId);}
     private RadioGroup choices(LinearLayout body,String heading,String[] labels,int current){
-        TextView label=new TextView(this);label.setText(heading);label.setTextSize(15);
-        label.setPadding(0,dp(12),0,0);body.addView(label);
-        RadioGroup group=new RadioGroup(this);group.setOrientation(RadioGroup.VERTICAL);
-        for(String text:labels){
-            RadioButton button=new RadioButton(this);button.setId(View.generateViewId());
-            button.setText(text);group.addView(button);
+        TextView label=BrandUi.text(this,heading,14,BrandUi.MUTED,false);
+        label.setPadding(0,dp(6),0,dp(8));body.addView(label);
+        android.content.res.Configuration config=getResources().getConfiguration();
+        boolean stacked=config.screenWidthDp<320||config.fontScale>=1.35f;
+        RadioGroup group=new RadioGroup(this);group.setOrientation(stacked?RadioGroup.VERTICAL:RadioGroup.HORIZONTAL);
+        for(int i=0;i<labels.length;i++){
+            RadioButton button=BrandUi.choice(this,labels[i]);
+            RadioGroup.LayoutParams params=new RadioGroup.LayoutParams(stacked?-1:0,-2,stacked?0:1);
+            if(i>0){if(stacked)params.topMargin=dp(6);else params.leftMargin=dp(6);}
+            group.addView(button,params);
         }
         group.check(group.getChildAt(current).getId());body.addView(group);return group;
     }
-    private CheckBox check(LinearLayout body,String label,boolean checked){
-        CheckBox b=new CheckBox(this);b.setText(label);b.setChecked(checked);body.addView(b);return b;
+    private Switch check(LinearLayout body,String label,boolean checked){
+        Switch b=new Switch(this);b.setText(label);b.setTextSize(14);b.setTextColor(BrandUi.TEXT);
+        b.setChecked(checked);b.setShowText(false);b.setMinHeight(dp(48));b.setSwitchPadding(dp(12));
+        b.setPadding(0,dp(8),0,dp(8));
+        int[][] states={{android.R.attr.state_checked},{}};
+        b.setThumbTintList(new ColorStateList(states,new int[]{BrandUi.PRIMARY,BrandUi.MUTED}));
+        b.setTrackTintList(new ColorStateList(states,new int[]{0xff4a652a,0xff484848}));
+        if(body.getChildCount()>1)BrandUi.divider(this,body);
+        body.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
     }
     private static int selection(RadioGroup g){return g.indexOfChild(g.findViewById(g.getCheckedRadioButtonId()));}
-    private static boolean checked(CheckBox b,boolean fallback){return b==null?fallback:b.isChecked();}
+    private static boolean checked(Switch b,boolean fallback){return b==null?fallback:b.isChecked();}
     private WidgetStyle draft(){
         return new WidgetStyle(selection(theme),selection(opacity),
             checked(volume,initial.volume),checked(eta,initial.eta),checked(graph,initial.graph),
@@ -115,3 +130,4 @@ public final class WidgetConfigActivity extends Activity {
         if(theme!=null)out.putString("draft",draft().key());
     }
 }
+

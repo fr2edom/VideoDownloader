@@ -81,8 +81,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='54'" release/APK-INFO.txt
-          grep -F "versionName='1.2.1-alpha01-fix4'" release/APK-INFO.txt
+          grep -F "versionCode='55'" release/APK-INFO.txt
+          grep -F "versionName='1.2.1-alpha01-fix5'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libmp3lame.so'
@@ -96,8 +96,9 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.2.1-alpha01-fix4
+          name: VidLode-1.2.1-alpha01-fix5
           path: release/
           if-no-files-found: error
+
 
 

@@ -19,6 +19,7 @@ final class StatsScreen {
  private final MainActivity a;
  private final Dialog dialog;
  private final LinearLayout body;
+ private LinearLayout panel;
  private final Supplier<DownloadMetrics> source;
  private JSONObject record;
  private final QueueStore.Job job;
@@ -27,12 +28,16 @@ final class StatsScreen {
  private boolean metadataLoading;
  private StatsScreen(MainActivity a,JSONObject record,QueueStore.Job job,Supplier<DownloadMetrics> source){
   this.a=a;this.record=record;this.job=job;this.source=source;
-  dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar);LinearLayout root=new LinearLayout(a);root.setOrientation(1);root.setBackgroundColor(0xff191919);
-  root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(i.left,i.top,i.right,i.bottom);return insets;});
-  TextView title=a.header("Расширенная статистика");root.addView(title);
-  LinearLayout toolbar=new LinearLayout(a);root.addView(toolbar);
-  a.action("Назад",toolbar,dialog::dismiss);a.action("Обновить",toolbar,this::refresh);a.action("Экспорт TXT",toolbar,this::export);
-  ScrollView scroll=new ScrollView(a);body=new LinearLayout(a);body.setOrientation(1);body.setPadding(a.dp(18),a.dp(12),a.dp(18),a.dp(24));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
+  LinearLayout root=BrandUi.column(a);root.setBackgroundColor(BrandUi.BACKGROUND);BrandUi.insets(root);
+  root.addView(BrandUi.header(a,"Расширенная статистика"));
+  Button back=BrandUi.button(a,"Назад",R.drawable.ui_back,false);
+  Button refresh=BrandUi.button(a,"Обновить",R.drawable.ui_refresh,false);
+  Button export=BrandUi.button(a,"Экспорт TXT",R.drawable.ui_document,true);
+  back.setOnClickListener(v->dialog.dismiss());refresh.setOnClickListener(v->refresh());export.setOnClickListener(v->export());
+  LinearLayout toolbar=BrandUi.actions(a,back,refresh,export);toolbar.setPadding(a.dp(12),a.dp(8),a.dp(12),a.dp(8));root.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
+  BrandUi.divider(a,root);
+  ScrollView scroll=new ScrollView(a);body=BrandUi.column(a);body.setPadding(a.dp(12),a.dp(12),a.dp(12),a.dp(12));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   dialog.setContentView(root);dialog.show();dialog.getWindow().setLayout(-1,-1);root.requestApplyInsets();
   if(record!=null){
    JSONObject saved=record.optJSONObject("fileMetadata");if(saved!=null&&saved.length()>0)metadata=saved;
@@ -46,11 +51,27 @@ final class StatsScreen {
  }
  static void history(MainActivity a,JSONObject record){new StatsScreen(a,record,null,()->DownloadMetrics.decode(record.optString("metrics")));}
  static void queue(MainActivity a,QueueStore.Job job){new StatsScreen(a,null,job,()->DownloadService.metricsFor(a,job));}
- private void title(String s,StringBuilder b){TextView t=a.text(s,19);t.setTypeface(null,1);t.setTextColor(0xff80b82d);t.setPadding(0,a.dp(18),0,a.dp(6));body.addView(t);b.append('\n').append(s).append('\n');}
+ private void title(String s,StringBuilder b){
+  panel=BrandUi.card(a,body);
+  BrandUi.heading(a,panel,s);
+  b.append('\n').append(s).append('\n');
+ }
  private void line(String label,String value,StringBuilder b){
-  LinearLayout row=new LinearLayout(a);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,a.dp(5),0,a.dp(5));
-  TextView l=a.text(label,14),r=a.text(value,14);l.setTextColor(0xffaaaaaa);r.setGravity(Gravity.END);r.setTextIsSelectable(true);
-  row.addView(l,new LinearLayout.LayoutParams(0,-2,1));row.addView(r,new LinearLayout.LayoutParams(0,-2,1));body.addView(row);b.append(label).append(": ").append(value).append('\n');
+  LinearLayout row=new LinearLayout(a);row.setPadding(0,a.dp(7),0,a.dp(7));
+  android.content.res.Configuration config=a.getResources().getConfiguration();
+  boolean stacked=config.screenWidthDp<350||config.fontScale>=1.35f;
+  TextView l=BrandUi.text(a,label,13,BrandUi.MUTED,false),r=BrandUi.text(a,value,14,BrandUi.TEXT,false);
+  r.setTextIsSelectable(true);
+  if(stacked){
+   row.setOrientation(LinearLayout.VERTICAL);row.addView(l,new LinearLayout.LayoutParams(-1,-2));
+   r.setPadding(0,a.dp(3),0,0);row.addView(r,new LinearLayout.LayoutParams(-1,-2));
+  }else{
+   row.setGravity(Gravity.TOP);r.setGravity(Gravity.END);
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1.15f);lp.rightMargin=a.dp(10);
+   row.addView(l,lp);row.addView(r,new LinearLayout.LayoutParams(0,-2,1));
+  }
+  if(panel.getChildCount()>1)BrandUi.divider(a,panel);
+  panel.addView(row);b.append(label).append(": ").append(value).append('\n');
  }
  private static String date(long t){return t>0?new SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(new Date(t)):"Нет данных";}
  private static String known(String s){return s==null||s.isEmpty()?"Нет данных":s;}
@@ -58,7 +79,7 @@ final class StatsScreen {
  private static String fmtDuration(String n){try{return duration(Long.parseLong(n));}catch(Exception e){return "Нет данных";}}
  private static String sourceName(String u){try{return known(Uri.parse(u).getHost());}catch(Exception e){return "Нет данных";}}
  private void refresh(){
-  if(!dialog.isShowing())return;body.removeAllViews();StringBuilder b=new StringBuilder("VidLode — расширенная статистика\n");
+  if(!dialog.isShowing())return;body.removeAllViews();panel=null;StringBuilder b=new StringBuilder("VidLode — расширенная статистика\n");
   if(record==null&&job!=null&&!DownloadService.isRunning(job.taskId)){
    try{org.json.JSONArray all=new org.json.JSONArray(HistoryStore.raw(a));for(int i=0;i<all.length();i++){JSONObject item=all.getJSONObject(i);if(job.taskId.equals(item.optString("taskId"))){record=item;JSONObject saved=record.optJSONObject("fileMetadata");if(saved!=null)metadata=saved;break;}}}catch(Exception ignored){}
   }
@@ -78,13 +99,18 @@ final class StatsScreen {
   line("Повторные попытки",basic?Long.toString(m.retries):"Нет данных",b);
   title("График скорости",b);
   if(!t.points.isEmpty()){
-   TimelineGraph graph=new TimelineGraph(a,t.points);body.addView(graph,new LinearLayout.LayoutParams(-1,a.dp(230)));
-   LinearLayout controls=new LinearLayout(a);body.addView(controls);a.action("−",controls,()->graph.zoom(false));a.action("+",controls,()->graph.zoom(true));a.action("Весь период",controls,graph::reset);
-   SeekBar position=new SeekBar(a);position.setMax(1000);position.setProgress(1000);body.addView(position);position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){graph.position(p/1000f);}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
-   body.addView(a.text("Измерения по времени; при длительной загрузке точки прореживаются. Для масштаба используйте +/− и ползунок.",12));
+   TimelineGraph graph=new TimelineGraph(a,t.points);panel.addView(graph,new LinearLayout.LayoutParams(-1,a.dp(230)));
+   Button minus=BrandUi.button(a,"−",0,false),plus=BrandUi.button(a,"+",0,false),whole=BrandUi.button(a,"Весь период",0,false);
+   minus.setOnClickListener(v->graph.zoom(false));plus.setOnClickListener(v->graph.zoom(true));
+   panel.addView(BrandUi.actions(a,minus,plus,whole),new LinearLayout.LayoutParams(-1,-2));
+   SeekBar position=new SeekBar(a);position.setMax(1000);position.setProgress(1000);
+   position.setProgressTintList(android.content.res.ColorStateList.valueOf(BrandUi.ACCENT));
+   position.setThumbTintList(android.content.res.ColorStateList.valueOf(BrandUi.PRIMARY));
+   panel.addView(position);whole.setOnClickListener(v->{graph.reset();position.setProgress(1000);});position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){graph.position(p/1000f);}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
+   panel.addView(BrandUi.text(a,"Измерения по времени; при длительной загрузке точки прореживаются. Для масштаба используйте +/− и ползунок.",12,BrandUi.MUTED,false));
    b.append("Дата и время; байт/с\n");for(DownloadTimeline.Point p:t.points)b.append(date(p.time)).append("; ").append(p.rate).append('\n');
   }else if(m.samples.length>0){
-   SpeedGraph graph=new SpeedGraph(a);graph.setPoints(m.samples);body.addView(graph,new LinearLayout.LayoutParams(-1,a.dp(100)));
+   SpeedGraph graph=new SpeedGraph(a);graph.setPoints(m.samples);panel.addView(graph,new LinearLayout.LayoutParams(-1,a.dp(100)));
    line("Исторический график","Последние "+m.samples.length+" измерений, время точек не сохранено",b);
    for(long n:m.samples)b.append(n).append(" Б/с\n");
   }else line("Измерения","Нет данных",b);
@@ -126,14 +152,17 @@ final class StatsScreen {
   void position(float x){position=x;invalidate();}
   void reset(){scale=1;position=1;invalidate();}
   protected void onDraw(Canvas c){
-   super.onDraw(c);if(points.isEmpty())return;float density=getResources().getDisplayMetrics().density,left=84*density,top=14*density,right=getWidth()-16*density,bottom=getHeight()-28*density;if(right<=left||bottom<=top)return;
+   super.onDraw(c);if(points.isEmpty())return;float density=getResources().getDisplayMetrics().density,top=14*density,right=getWidth()-12*density,bottom=getHeight()-28*density;
    long start=points.get(0).time,span=Math.max(1,points.get(points.size()-1).time-start),window=Math.max(1,(long)(span/scale)),from=start+(long)((span-window)*position),to=from+window;
    long max=1;for(DownloadTimeline.Point p:points)max=Math.max(max,p.rate);
    paint.setTextSize(10*density);paint.setStrokeWidth(density);paint.setStyle(Paint.Style.FILL);
-   for(int i=0;i<=4;i++){float y=bottom-(bottom-top)*i/4;paint.setColor(0xff414141);c.drawLine(left,y,right,y,paint);paint.setColor(0xffbdbdbd);c.drawText(ByteFormat.rate(max*i/4.0),2*density,y+4*density,paint);}
-   paint.setColor(0xffbdbdbd);c.drawText(MainActivity.elapsed(from-start),left,bottom+17*density,paint);String end=MainActivity.elapsed(to-start);c.drawText(end,right-paint.measureText(end),bottom+17*density,paint);
-   c.save();c.clipRect(left,top,right,bottom);paint.setColor(0xff80b82d);paint.setStrokeWidth(2*density);
+   float left=0;for(int i=0;i<=4;i++)left=Math.max(left,paint.measureText(ByteFormat.rate(max*i/4.0)));
+   left+=12*density;if(right<=left+8*density||bottom<=top)return;
+   for(int i=0;i<=4;i++){float y=bottom-(bottom-top)*i/4;paint.setColor(BrandUi.DIVIDER);c.drawLine(left,y,right,y,paint);paint.setColor(BrandUi.MUTED);c.drawText(ByteFormat.rate(max*i/4.0),2*density,y+4*density,paint);}
+   paint.setColor(BrandUi.MUTED);c.drawText(MainActivity.elapsed(from-start),left,bottom+17*density,paint);String end=MainActivity.elapsed(to-start);c.drawText(end,right-paint.measureText(end),bottom+17*density,paint);
+   c.save();c.clipRect(left,top,right,bottom);paint.setColor(BrandUi.ACCENT);paint.setStrokeWidth(1.7f*density);
    DownloadTimeline.Point prev=null;for(DownloadTimeline.Point p:points){float x=left+(right-left)*(p.time-from)/(float)window,y=bottom-(bottom-top)*p.rate/(float)max;if(prev!=null){float px=left+(right-left)*(prev.time-from)/(float)window,py=bottom-(bottom-top)*prev.rate/(float)max;c.drawLine(px,py,x,y,paint);}else c.drawCircle(x,y,2*density,paint);prev=p;}c.restore();
   }
  }
 }
+
