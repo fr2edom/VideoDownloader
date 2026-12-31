@@ -12,5 +12,21 @@
 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
 <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_queue_info"/>
 </receiver>
+<receiver android:name="ru.home.video.QueueWidget$Mini" android:label="VidLode — Мини-очередь" android:exported="false">
+<intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+<meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_queue_mini_info"/>
+</receiver>
+<receiver android:name="ru.home.video.QueueWidget$Speed" android:label="VidLode — Скорость" android:exported="false">
+<intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+<meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_queue_speed_info"/>
+</receiver>
+<receiver android:name="ru.home.video.QueueWidget$Progress" android:label="VidLode — Прогресс" android:exported="false">
+<intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+<meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_queue_progress_info"/>
+</receiver>
+<receiver android:name="ru.home.video.QueueWidget$Controls" android:label="VidLode — Управление" android:exported="false">
+<intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+<meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_queue_controls_info"/>
+</receiver>
 <service android:name="ru.home.video.SearchService" android:exported="false" android:process=":search"/>
 </application></manifest>
