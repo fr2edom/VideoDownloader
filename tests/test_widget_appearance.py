@@ -48,10 +48,13 @@ class WidgetAppearanceTests(unittest.TestCase):
     def test_preferences_and_update(self):
         self.assertIn('getSharedPreferences("widget_appearance"',self.appearance)
         self.assertIn('WidgetAppearance.show(this)',(JAVA/'MainActivity.java').read_text())
-        self.assertIn('QueueWidget.request(c)',self.appearance)
-        for field in ('volume','eta','counts','graph','stateColors'):
-            self.assertIn('getBoolean("'+field+'"',self.appearance)
-            self.assertIn('putBoolean("'+field+'"',self.appearance)
+        self.assertIn('putString(instanceKey(id),style.key())',self.appearance)
+        self.assertIn('getString(instanceKey(id),null)',self.appearance)
+        self.assertIn('remove(instanceKey(id))',self.appearance)
+        self.assertIn('WidgetAppearance.read(c,t.id)',self.source)
+        self.assertIn('WidgetAppearance.remove(c,id)',self.source)
+        self.assertNotIn('.clear()',self.appearance)
+        self.assertIn('legacy(p)',self.appearance)
 
     def test_graph_is_bounded_and_interactive(self):
         self.assertIn('speedHistory.size()>=12',self.source)
@@ -70,3 +73,4 @@ class WidgetAppearanceTests(unittest.TestCase):
         self.assertIn('queueChanged(){queueFinished=false;}',self.source)
 
 if __name__=='__main__':unittest.main()
+

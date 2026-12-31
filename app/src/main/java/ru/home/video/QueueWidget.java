@@ -35,7 +35,7 @@ public class QueueWidget extends AppWidgetProvider {
     public static final class Progress extends QueueWidget {}
     public static final class Controls extends QueueWidget {}
 
-    private enum Kind {
+    enum Kind {
         DETAIL(QueueWidget.class,R.layout.widget_queue,true,true,true,true,false,true),
         MINI(Mini.class,R.layout.widget_queue_mini,true,true,true,true,false,false),
         SPEED(Speed.class,R.layout.widget_queue_speed,false,false,true,false,false,false),
@@ -50,8 +50,17 @@ public class QueueWidget extends AppWidgetProvider {
             this.receiver=receiver;this.layout=layout;this.status=status;this.counts=counts;
             this.speed=speed;this.progress=progress;this.updated=updated;this.action=action;
         }
+        String title(){
+            switch(this){
+                case DETAIL:return "VidLode — Очередь";
+                case MINI:return "VidLode — Мини-очередь";
+                case SPEED:return "VidLode — Скорость";
+                case PROGRESS:return "VidLode — Прогресс";
+                default:return "VidLode — Управление";
+            }
+        }
     }
-    private static final class Target {
+    static final class Target {
         final int id; final Kind kind; final int width,height;
         Target(int id,Kind kind,Bundle options){
             this.id=id;this.kind=kind;
@@ -119,6 +128,20 @@ public class QueueWidget extends AppWidgetProvider {
             targets=found.toArray(new Target[0]);
         }
         return targets;
+    }
+    static Kind kindForId(Context c,int id){
+        if(id<=0)return null;
+        try{
+            android.appwidget.AppWidgetProviderInfo info=AppWidgetManager.getInstance(c).getAppWidgetInfo(id);
+            if(info==null)return null;
+            for(Kind kind:Kind.values())if(new ComponentName(c,kind.receiver).equals(info.provider))return kind;
+        }catch(RuntimeException e){android.util.Log.w("VidLodeWidget","Configuration target unavailable",e);}
+        return null;
+    }
+    static Target[] configurationTargets(Context c){targets=null;return installed(c);}
+    static void configurationChanged(Context c,int id){
+        // Activity is on the main looper. Refresh synchronously before returning RESULT_OK.
+        targets=null;lastKeys.remove(id);renderSafely(c,false);
     }
     private static boolean canCommand(Context c,int id){
         for(Target target:installed(c))if(target.id==id&&target.kind.action)return true;
@@ -195,7 +218,6 @@ public class QueueWidget extends AppWidgetProvider {
     private static void render(Context c,boolean force){
         Target[] installed=installed(c);
         if(installed.length==0){lastKeys.clear();lastSample=-1;speedHistory.clear();graphSample=-1;return;}
-        WidgetAppearance appearance=new WidgetAppearance(c);
         State state=null;
         try{state=new State(c);}catch(RuntimeException e){android.util.Log.w("VidLodeWidget","Queue snapshot unavailable",e);}
         String status=state==null?"Очередь недоступна":state.status();
@@ -207,22 +229,28 @@ public class QueueWidget extends AppWidgetProvider {
         String volume=state==null?"—":state.model.count()==0?"0 Б":ByteFormat.size(state.model.received())+" / "+(state.model.expected()<0?"—":"≈ "+ByteFormat.size(state.model.expected()));
         String eta=state==null?"—":etaText(state.model.eta(state.speed,state.transferring()));
         QueueWidgetPolicy.Tone tone=state==null?QueueWidgetPolicy.Tone.ERROR:state.tone();
-        int accent=appearance.accent(tone);
         QueueWidgetPolicy.Action action=state==null?QueueWidgetPolicy.Action.OPEN:state.action();
         String button=action==QueueWidgetPolicy.Action.PAUSE?"Ⅱ Пауза":action==QueueWidgetPolicy.Action.RESUME?"▶ Продолжить":"Очередь";
         String buttonDescription=action==QueueWidgetPolicy.Action.PAUSE?"Приостановить очередь":action==QueueWidgetPolicy.Action.RESUME?"Возобновить очередь":"Открыть очередь";
         AppWidgetManager manager=AppWidgetManager.getInstance(c);
         float scale=Math.max(1,c.getResources().getConfiguration().fontScale);
         boolean hasGraph=false;
-        for(Target t:installed)if(graphFits(t,scale))hasGraph=true;
+        Map<Integer,WidgetAppearance> styles=new HashMap<>();
+        for(Target t:installed){
+            WidgetAppearance style=WidgetAppearance.read(c,t.id);
+            styles.put(t.id,style);
+            if(style.graph&&graphFits(t,scale))hasGraph=true;
+        }
         PowerManager power=c.getSystemService(PowerManager.class);
-        collectGraph(appearance.graph&&hasGraph,state!=null&&state.transferring(),power!=null&&power.isInteractive(),state==null?0:state.speed,SystemClock.elapsedRealtime());
+        collectGraph(hasGraph,state!=null&&state.transferring(),power!=null&&power.isInteractive(),state==null?0:state.speed,SystemClock.elapsedRealtime());
         String graphKey=speedHistory.toString();
-        Bitmap graph=null;
+        Map<Integer,Bitmap> graphs=new HashMap<>();
         PendingIntent open=open(c);
         for(Target target:installed){
             Kind kind=target.kind;
             int id=target.id;
+            WidgetAppearance appearance=styles.get(id);
+            int accent=appearance.accent(tone);
             String shownCounts=kind==Kind.MINI?miniCounts:counts;
             boolean big=kind==Kind.DETAIL||kind==Kind.MINI;
             boolean fitExtras=target.height>=((big?120:52)*scale);
@@ -230,7 +258,7 @@ public class QueueWidget extends AppWidgetProvider {
             boolean showEta=appearance.eta&&kind.progress&&fitExtras&&(kind!=Kind.MINI||target.height>=130*scale);
             boolean showCounts=kind.counts&&appearance.counts;
             boolean showGraph=appearance.graph&&graphFits(target,scale)&&speedHistory.size()>=2;
-            String key=kind.name()+"|"+(kind==Kind.CONTROLS?"":appearance.key()+"|"+tone)
+            String key=kind.name()+"|"+appearance.key()+"|"+(kind==Kind.CONTROLS?"":tone)
                 +"|"+(kind.status?status:"")+"|"+(showCounts?shownCounts:"")
                 +"|"+(kind.speed?speed:"")+"|"+(kind.progress?shownProgress:"")
                 +"|"+(showVolume?volume:"")+"|"+(showEta?eta:"")+"|"+(showGraph?graphKey:"")+"|"+(kind.action?action:"");
@@ -271,9 +299,11 @@ public class QueueWidget extends AppWidgetProvider {
                 }
                 if(kind==Kind.SPEED){
                     v.setViewVisibility(R.id.widget_graph,showGraph?View.VISIBLE:View.GONE);
-                    if(showGraph){if(graph==null)graph=drawGraph(accent);v.setImageViewBitmap(R.id.widget_graph,graph);}
+                    if(showGraph){Bitmap graph=graphs.get(accent);if(graph==null){graph=drawGraph(accent);graphs.put(accent,graph);}v.setImageViewBitmap(R.id.widget_graph,graph);}
                 }
                 if(kind.action){
+                    v.setInt(R.id.widget_action,"setBackgroundResource",appearance.actionBackground());
+                    v.setTextColor(R.id.widget_action,appearance.actionText());
                     v.setTextViewText(R.id.widget_action,kind==Kind.CONTROLS?"VidLode\n"+button:button);
                     v.setContentDescription(R.id.widget_action,buttonDescription);
                     v.setOnClickPendingIntent(R.id.widget_action,action==QueueWidgetPolicy.Action.OPEN?open:
@@ -295,8 +325,12 @@ public class QueueWidget extends AppWidgetProvider {
         targets=null;renderSafely(c,true);
     }
     @Override public void onDeleted(Context c,int[] deleted){
-        for(int id:deleted)for(String action:new String[]{PAUSE,RESUME}){
-            PendingIntent p=command(c,id,action,PendingIntent.FLAG_NO_CREATE);if(p!=null)p.cancel();
+        for(int id:deleted){
+            WidgetAppearance.remove(c,id);
+            lastKeys.remove(id);
+            for(String action:new String[]{PAUSE,RESUME}){
+                PendingIntent p=command(c,id,action,PendingIntent.FLAG_NO_CREATE);if(p!=null)p.cancel();
+            }
         }
         targets=null;renderSafely(c,true);
     }
@@ -330,4 +364,5 @@ public class QueueWidget extends AppWidgetProvider {
         }finally{renderSafely(c,true);}
     }
 }
+
 

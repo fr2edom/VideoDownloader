@@ -3,28 +3,31 @@ package ru.home.video;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.widget.CheckBox;
-import android.widget.LinearLayout;
-import android.widget.RadioGroup;
-import android.widget.RadioButton;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.appwidget.AppWidgetManager;
+import android.content.Intent;
+import android.widget.Toast;
 
-/** Settings shared by the five launcher variants. Only read on render. */
-final class WidgetAppearance {
+/** Each launcher instance has its own persistent style; old global values are read-only defaults. */
+final class WidgetAppearance extends WidgetStyle {
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("widget_appearance",Context.MODE_PRIVATE);}
-    final int theme, opacity;
-    final boolean volume, eta, graph, counts, stateColors;
-    WidgetAppearance(Context c){
-        SharedPreferences p=prefs(c);
-        theme=normalize(p.getInt("theme",0),3);
-        opacity=normalize(p.getInt("opacity",0),3);
-        volume=p.getBoolean("volume",true);eta=p.getBoolean("eta",true);
-        graph=p.getBoolean("graph",true);counts=p.getBoolean("counts",true);
-        stateColors=p.getBoolean("stateColors",true);
+    private WidgetAppearance(WidgetStyle s){
+        super(s.theme,s.opacity,s.volume,s.eta,s.graph,s.counts,s.stateColors,s.greenAction);
     }
-    private static int normalize(int v,int size){return v>=0&&v<size?v:0;}
-    String key(){return theme+":"+opacity+":"+volume+":"+eta+":"+graph+":"+counts+":"+stateColors;}
+    private static WidgetStyle legacy(SharedPreferences p){
+        return new WidgetStyle(p.getInt("theme",0),p.getInt("opacity",0),
+            p.getBoolean("volume",true),p.getBoolean("eta",true),p.getBoolean("graph",true),
+            p.getBoolean("counts",true),p.getBoolean("stateColors",true),true);
+    }
+    static WidgetAppearance read(Context c,int id){
+        SharedPreferences p=prefs(c);
+        return new WidgetAppearance(WidgetStyle.decode(p.getString(instanceKey(id),null),legacy(p)));
+    }
+    static boolean save(Context c,int id,WidgetStyle style){
+        return prefs(c).edit().putString(instanceKey(id),style.key()).commit();
+    }
+    static void remove(Context c,int id){
+        if(id>0)prefs(c).edit().remove(instanceKey(id)).apply();
+    }
     int primary(){return theme==1?0xff151515:0xfff4f4f4;}
     int secondary(){return theme==1?0xff313131:0xffd0d0d0;}
     int accent(QueueWidgetPolicy.Tone tone){
@@ -44,40 +47,24 @@ final class WidgetAppearance {
             {R.drawable.widget_black_100,R.drawable.widget_black_85,R.drawable.widget_black_65}};
         return ids[theme][opacity];
     }
-    private static RadioGroup choices(Context c,LinearLayout body,String heading,String[] labels,int current){
-        TextView title=new TextView(c);title.setText(heading);title.setTextSize(15);body.addView(title);
-        RadioGroup group=new RadioGroup(c);group.setOrientation(RadioGroup.VERTICAL);
-        for(int i=0;i<labels.length;i++){
-            RadioButton b=new RadioButton(c);b.setId(android.view.View.generateViewId());b.setText(labels[i]);group.addView(b);
-        }
-        group.check(group.getChildAt(current).getId());body.addView(group);return group;
+    int actionBackground(){
+        if(!greenAction)return background();
+        return new int[]{R.drawable.widget_queue_action,R.drawable.widget_action_85,R.drawable.widget_action_65}[opacity];
     }
-    private static CheckBox check(Context c,LinearLayout body,String label,boolean checked){
-        CheckBox b=new CheckBox(c);b.setText(label);b.setChecked(checked);body.addView(b);return b;
-    }
+    int actionText(){return greenAction?0xff121212:primary();}
+
+    // Fallback for hosts that do not expose the native reconfigure command.
     static void show(Context c){
-        WidgetAppearance a=new WidgetAppearance(c);
-        ScrollView scroll=new ScrollView(c);
-        LinearLayout body=new LinearLayout(c);body.setOrientation(LinearLayout.VERTICAL);
-        int inset=(int)(16*c.getResources().getDisplayMetrics().density+0.5f);
-        body.setPadding(inset,inset,inset,inset);scroll.addView(body);
-        RadioGroup theme=choices(c,body,"Тема",new String[]{"Тёмная","Светлая","AMOLED"},a.theme);
-        RadioGroup opacity=choices(c,body,"Непрозрачность фона",new String[]{"100%","85%","65%"},a.opacity);
-        CheckBox volume=check(c,body,"Объём загрузки",a.volume);
-        CheckBox eta=check(c,body,"Оставшееся время",a.eta);
-        CheckBox counts=check(c,body,"Количество заданий",a.counts);
-        CheckBox graph=check(c,body,"График суммарной скорости",a.graph);
-        CheckBox colors=check(c,body,"Цветовая индикация состояния",a.stateColors);
-        new AlertDialog.Builder(c).setTitle("Виджеты VidLode").setView(scroll)
-            .setNegativeButton("Отмена",null)
-            .setNeutralButton("По умолчанию",(d,w)->{prefs(c).edit().clear().apply();QueueWidget.request(c);})
-            .setPositiveButton("Сохранить",(d,w)->{
-                prefs(c).edit().putInt("theme",theme.indexOfChild(theme.findViewById(theme.getCheckedRadioButtonId())))
-                    .putInt("opacity",opacity.indexOfChild(opacity.findViewById(opacity.getCheckedRadioButtonId())))
-                    .putBoolean("volume",volume.isChecked()).putBoolean("eta",eta.isChecked())
-                    .putBoolean("counts",counts.isChecked()).putBoolean("graph",graph.isChecked())
-                    .putBoolean("stateColors",colors.isChecked()).apply();
-                QueueWidget.request(c);
-            }).show();
+        QueueWidget.Target[] targets=QueueWidget.configurationTargets(c);
+        if(targets.length==0){Toast.makeText(c,"Сначала добавьте виджет на рабочий стол",Toast.LENGTH_LONG).show();return;}
+        String[] names=new String[targets.length];
+        for(int i=0;i<targets.length;i++)names[i]=targets[i].kind.title()+" · № "+targets[i].id;
+        new AlertDialog.Builder(c).setTitle("Настроить виджет")
+            .setItems(names,(d,index)->{
+                Intent intent=new Intent(c,WidgetConfigActivity.class)
+                    .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,targets[index].id);
+                c.startActivity(intent);
+            }).setNegativeButton("Отмена",null).show();
     }
 }
