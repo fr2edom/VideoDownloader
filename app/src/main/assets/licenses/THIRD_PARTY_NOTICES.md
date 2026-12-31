@@ -65,3 +65,7 @@ distribution compliance remain under review.
 - Source: https://github.com/lucide-icons/lucide
 - License text: https://github.com/lucide-icons/lucide/blob/main/LICENSE
 - Used in Android vector drawable resources.
+
+## Local encoding (VidLode 1.2.0-alpha08)
+- AndroidX Media3 Transformer and Effect 1.6.1, Android Open Source Project, Apache License 2.0: https://github.com/androidx/media/tree/1.6.1 . AndroidX and transitive dependencies retain their respective notices; the exact Maven coordinates are in app/build.gradle.
+- LAME 3.100 MP3 encoder, LAME project, LGPL-2.0-or-later: https://lame.sourceforge.io/ . Built from the official unmodified upstream tar archive, SHA-256 ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e. The upstream COPYING file is packaged as lame-LGPL.txt. The native library is dynamically linked through an independently built JNI bridge; corresponding source, wrapper and build recipe accompany the APK artifact in encoding-source/. To rebuild/replace, use Android NDK 28.2.13676358 and scripts/build-mp3.sh, then rebuild/sign the app with your own key. No restriction on reverse engineering for debugging modifications to LAME is imposed by VidLode. The MP3 encoder processes only locally selected audio.

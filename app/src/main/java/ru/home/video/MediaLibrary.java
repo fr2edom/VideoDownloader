@@ -344,12 +344,13 @@ final class MediaLibrary {
  private void recordMenu(Record r){
   ArrayList<String> labels=new ArrayList<>(Arrays.asList("Открыть файл","Поделиться файлом","Информация о файле",r.favorite?"Убрать из избранного":"Добавить в избранное","Категория",r.j.optBoolean("localConversion")?"Информация о преобразовании":"Статистика загрузки"));
   Probe p=probes.get(r.key);boolean retry=p!=null&&p.state==LibraryPolicy.UNAVAILABLE&&!r.j.optString("url").isEmpty();
-  if(p==null||p.state!=LibraryPolicy.UNAVAILABLE)labels.add("Преобразовать формат");
+  if(p==null||p.state!=LibraryPolicy.UNAVAILABLE){labels.add("Преобразовать формат");labels.add("Перекодировать файл");}
   if(retry)labels.add("Скачать повторно");labels.add("Убрать из медиатеки");if(BundleStorage.canDelete(r.j))labels.add("Удалить видео и субтитры");
   a.dialog().setTitle("Управление файлом").setItems(labels.toArray(new String[0]),(d,w)->{
    if(!current(r)){toast("Запись изменилась");return;}
    String selected=labels.get(w);
    if("Преобразовать формат".equals(selected)){conversionOptions(r);return;}
+   if("Перекодировать файл".equals(selected)){encodingOptions(r);return;}
    if("Удалить видео и субтитры".equals(selected)){deleteBundle(r);return;}
    if("Убрать из медиатеки".equals(selected)){remove(r);return;}
    if("Скачать повторно".equals(selected)){retryMissing(r);return;}
@@ -377,11 +378,88 @@ final class MediaLibrary {
    });
   });
  }
+
+ private void encodingOptions(Record r){
+  if(closed||actionPending)return;actionPending=true;
+  actions.execute(()->{
+   TranscodeEngine.Source input=null;
+   try{input=TranscodeEngine.inspect(a.getApplicationContext(),localUri(r));}
+   catch(Exception|LinkageError e){QueueDiagnostics.log(a,"encoding inspection failed "+e.getClass().getSimpleName());}
+   final TranscodeEngine.Source source=input;
+   main.post(()->{
+    actionPending=false;if(closed||!visible||!current(r))return;
+    if(source==null){toast("Не удалось прочитать параметры исходного файла");return;}
+    List<TranscodePolicy.Mode> modes=source.modes();
+    if(modes.isEmpty()){a.dialog().setTitle("Перекодирование").setMessage("Для этого файла нет доступных системных кодеков или неизвестна длительность. Исходный файл не изменён.").setPositiveButton("Закрыть",null).show();return;}
+    String[] labels=new String[modes.size()];for(int i=0;i<labels.length;i++)labels[i]=modes.get(i).label;
+    a.dialog().setTitle("Выберите формат перекодирования").setItems(labels,(d,w)->encodingSettings(r,source,modes.get(w))).setNegativeButton("Отмена",null).show();
+   });
+  });
+ }
+ private Spinner encodingSpinner(LinearLayout panel,String label,List<String> items,int initial){
+  TextView title=a.text(label,14);title.setPadding(0,a.dp(8),0,a.dp(4));panel.addView(title);
+  Spinner spinner=new Spinner(a,Spinner.MODE_DIALOG);spinner.setPrompt(label);
+  spinner.setAdapter(new FormatRowAdapter(a,items));spinner.setSelection(Math.max(0,Math.min(initial,items.size()-1)));panel.addView(spinner,new LinearLayout.LayoutParams(-1,-2));return spinner;
+ }
+ private void encodingSettings(Record record,TranscodeEngine.Source input,TranscodePolicy.Mode mode){
+  if(closed||actionPending||!current(record))return;
+  LinearLayout panel=new LinearLayout(a);panel.setOrientation(1);panel.setPadding(a.dp(20),a.dp(8),a.dp(20),a.dp(12));
+  ArrayList<TranscodePolicy.Dimensions> dimensions=new ArrayList<>();ArrayList<String> sizeLabels=new ArrayList<>();
+  ArrayList<Integer> rates=new ArrayList<>();ArrayList<String> rateLabels=new ArrayList<>();
+  ArrayList<Integer> frames=new ArrayList<>();ArrayList<String> frameLabels=new ArrayList<>();
+  Spinner dimensionSpinner=null,videoSpinner=null,frameSpinner=null,audioSpinner=null;
+  if(mode.video()){
+   int suggested=0;
+   for(int side:TranscodePolicy.SHORT_SIDES)try{
+    TranscodePolicy.Dimensions d=TranscodePolicy.dimensions(input.width,input.height,side);
+    if(!sizeLabels.contains(d.label())){if(Math.min(d.width,d.height)<=1080&&sizeLabels.size()>0&&Math.min(dimensions.get(dimensions.size()-1).width,dimensions.get(dimensions.size()-1).height)>1080)suggested=dimensions.size();dimensions.add(d);sizeLabels.add(d.label());}
+   }catch(IllegalArgumentException ignored){}
+   if(dimensions.isEmpty()){toast("Нет поддерживаемого размера кадра");return;}
+   dimensionSpinner=encodingSpinner(panel,"Разрешение без увеличения",sizeLabels,suggested);
+   for(int b:TranscodePolicy.VIDEO_KBPS){rates.add(b);rateLabels.add(b+" кбит/с");}
+   videoSpinner=encodingSpinner(panel,"Целевой битрейт видео",rateLabels,rates.indexOf(4000));
+   for(int f:TranscodePolicy.FPS)if(f==0||input.fps<=0||f<=input.fps+1){frames.add(f);frameLabels.add(f==0?"Исходная частота": "До "+f+" FPS");}
+   frameSpinner=encodingSpinner(panel,"Частота кадров",frameLabels,0);
+  }
+  ArrayList<Integer> audios=new ArrayList<>();ArrayList<String> audioLabels=new ArrayList<>();
+  if(mode.audio()){
+   int[] values=mode==TranscodePolicy.Mode.MP3?TranscodePolicy.mp3Bitrates(input.sampleRate):TranscodePolicy.AUDIO_KBPS;
+   for(int b:values){audios.add(b);audioLabels.add(b+" кбит/с");}
+   audioSpinner=encodingSpinner(panel,"Целевой битрейт звука",audioLabels,audios.indexOf(128));
+  }
+  final Spinner ds=dimensionSpinner,vs=videoSpinner,fs=frameSpinner,as=audioSpinner;
+  TextView estimate=a.text("",14);estimate.setPadding(0,a.dp(12),0,a.dp(8));panel.addView(estimate);
+  java.util.function.Supplier<TranscodePolicy.Request> request=()->{
+   TranscodePolicy.Dimensions d=mode.video()?dimensions.get(ds.getSelectedItemPosition()):null;
+   return new TranscodePolicy.Request(mode,d==null?0:d.width,d==null?0:d.height,mode.video()?rates.get(vs.getSelectedItemPosition()):0,
+    mode.audio()?audios.get(as.getSelectedItemPosition()):0,mode.video()?frames.get(fs.getSelectedItemPosition()):0);
+  };
+  Runnable update=()->{try{
+   TranscodePolicy.Request q=request.get();long n=q.estimate(input.duration(mode));
+   estimate.setText("Резерв временного файла (оценка): "+ByteFormat.selectionSize(n,"estimate")+"\nФактический размер зависит от кодека. Для сохранения потребуется дополнительное место.");
+  }catch(RuntimeException ignored){}};
+  AdapterView.OnItemSelectedListener listen=new AdapterView.OnItemSelectedListener(){
+   public void onItemSelected(AdapterView<?> parent,View view,int position,long id){update.run();}
+   public void onNothingSelected(AdapterView<?> parent){}
+  };
+  for(Spinner s:new Spinner[]{ds,vs,fs,as})if(s!=null)s.setOnItemSelectedListener(listen);
+  update.run();
+  TextView note=a.text("Будет создана новая копия с потерями качества. Исходный файл, его субтитры и статистика останутся без изменений. При сильном нагреве обработка будет остановлена.",13);panel.addView(note);
+  ScrollView scroll=new ScrollView(a);scroll.addView(panel);
+  a.dialog().setTitle(mode.label).setView(scroll).setNegativeButton("Отмена",null).setPositiveButton("Перекодировать",(dialog,w)->{
+   try{TranscodePolicy.Request q=request.get();String folder=QueueStore.prefs(a).getString("folder","");
+    a.dialog().setTitle("Начать перекодирование?").setMessage(q.label()+"\n\nПапка: "+FolderAccess.label(folder)).setNegativeButton("Отмена",null).setPositiveButton("Начать",(qd,x)->startConversion(record,null,q,folder)).show();
+   }catch(RuntimeException e){toast("Некорректные параметры перекодирования");}
+  }).show();
+ }
  private void startConversion(Record r,ConversionPolicy.Mode mode,String folder){
+  startConversion(r,mode,null,folder);
+ }
+ private void startConversion(Record r,ConversionPolicy.Mode mode,TranscodePolicy.Request request,String folder){
   if(closed||actionPending||!current(r))return;
   actionPending=true;
   final ConversionPolicy.Control control=new ConversionPolicy.Control();conversionControl=control;
-  final AlertDialog dialog=a.dialog().setTitle("Преобразование").setMessage("Подготовка…").setNegativeButton("Отменить",null).setCancelable(false).create();
+  final AlertDialog dialog=a.dialog().setTitle(request==null?"Преобразование":"Перекодирование").setMessage("Подготовка…").setNegativeButton("Отменить",null).setCancelable(false).create();
   conversionDialog=dialog;dialog.show();
   dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
    boolean cancelled=control.cancel();dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
@@ -389,11 +467,12 @@ final class MediaLibrary {
   });
   actions.execute(()->{
    String result;boolean ok=false;
-   try{result="Сохранено: "+LocalConversion.run(a.getApplicationContext(),r.j,mode,folder,control,message->main.post(()->{
-    if(!closed&&conversionDialog==dialog&&!control.cancelled())dialog.setMessage(message);
-   }));ok=true;}
-   catch(Exception e){
-    QueueDiagnostics.log(a,"local conversion "+(control.cancelled()?"cancelled":"failed")+" mode="+mode.name()+" error="+e.getClass().getSimpleName());
+   try{
+    LocalConversion.Progress progress=message->main.post(()->{if(!closed&&conversionDialog==dialog&&!control.cancelled())dialog.setMessage(message);});
+    result="Сохранено: "+(request==null?LocalConversion.run(a.getApplicationContext(),r.j,mode,folder,control,progress):LocalConversion.runEncoded(a.getApplicationContext(),r.j,request,folder,control,progress));ok=true;
+   }
+   catch(Exception|LinkageError e){
+    QueueDiagnostics.log(a,"local conversion "+(control.cancelled()?"cancelled":"failed")+" mode="+(request==null?mode.name():"encode_"+request.mode.name())+" error="+e.getClass().getSimpleName());
     result=control.cancelled()?"Преобразование отменено. Исходный файл сохранён.":"Не удалось преобразовать файл. Исходный файл сохранён. "+(e instanceof java.io.IOException&&e.getMessage()!=null?e.getMessage():"Формат или хранилище не поддерживается");
    }
    final String message=result;final boolean saved=ok;
@@ -474,7 +553,7 @@ final class MediaLibrary {
     addDetail(panel,"Название",r.title);addDetail(panel,"Состояние",state(p));addDetail(panel,"Размер",size(r,p));addDetail(panel,"Дата загрузки",date(r));
     addDetail(panel,"Источник",r.source.isEmpty()?"—":r.source);addDetail(panel,"Категория",r.category.isEmpty()?"Без категории":r.category);addDetail(panel,"Избранное",r.favorite?"Да":"Нет");
     addDetail(panel,"Длительность медиа",duration(meta[0]));String resolution=meta[1]!=null&&meta[2]!=null?meta[1]+" × "+meta[2]+("90".equals(meta[4])||"270".equals(meta[4])?" · поворот "+meta[4]+"°":""):"—";
-    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));if(r.j.optBoolean("localConversion")){addDetail(panel,"Исходный файл",r.j.optString("convertedFrom","—"));addDetail(panel,"Время преобразования",MainActivity.elapsed(r.j.optLong("conversionDurationMs")));addDetail(panel,"Метод","Без перекодирования");}else addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));if(!r.j.optString("bundleFolder").isEmpty())addDetail(panel,"Папка комплекта",r.j.optString("bundleFolder"));
+    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));if(r.j.optBoolean("localConversion")){addDetail(panel,"Исходный файл",r.j.optString("convertedFrom","—"));addDetail(panel,"Время преобразования",MainActivity.elapsed(r.j.optLong("conversionDurationMs")));addDetail(panel,"Метод",r.j.optString("conversionMethod","Без перекодирования"));if(!r.j.optString("conversionSettings").isEmpty())addDetail(panel,"Запрошенные параметры",r.j.optString("conversionSettings"));}else addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));if(!r.j.optString("bundleFolder").isEmpty())addDetail(panel,"Папка комплекта",r.j.optString("bundleFolder"));
     ScrollView scroll=new ScrollView(a);scroll.addView(panel);a.dialog().setTitle("Информация о файле").setView(scroll).setPositiveButton("Закрыть",null).show();
    });
   });

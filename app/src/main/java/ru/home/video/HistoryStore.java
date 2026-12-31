@@ -22,7 +22,7 @@ final class HistoryStore {
   return true;
  }
 
- static synchronized void addConversion(Context c,JSONObject expected,Uri uri,String name,long bytes,long ms,MediaSpec spec,JSONObject metadata) throws JSONException {
+ static synchronized void addConversion(Context c,JSONObject expected,Uri uri,String name,long bytes,long ms,MediaSpec spec,JSONObject metadata,String method,String settings) throws JSONException {
   JSONArray entries=new JSONArray(raw(c));JSONObject source=find(entries,expected.optString("recordId"));
   if(!sameBundle(source,expected))throw new IllegalStateException("Исходная запись изменилась");
   String id=UUID.randomUUID().toString();
@@ -30,7 +30,8 @@ final class HistoryStore {
    .put("uri",uri.toString()).put("name",name).put("bytes",bytes).put("date",System.currentTimeMillis())
    .put("category",source.optString("category","")).put("favorite",false).put("metrics","")
    .put("fileMetadata",metadata).put("mimeType",spec.mime).put("extension",spec.extension).put("mediaKind",spec.kind)
-   .put("convertedFrom",source.optString("name")).put("conversionDurationMs",ms).put("localConversion",true);
+   .put("convertedFrom",source.optString("name")).put("conversionDurationMs",ms).put("localConversion",true)
+   .put("conversionMethod",method).put("conversionSettings",settings);
   entries.put(item);persist(c,entries);
  }
  static synchronized boolean bundleCurrent(Context c,JSONObject expected){

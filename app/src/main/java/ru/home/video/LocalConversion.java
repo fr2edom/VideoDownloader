@@ -131,7 +131,29 @@ final class LocalConversion {
    }
   }finally{e.release();}
  }
+ private static void verifyEncoded(Context c,Uri uri,TranscodePolicy.Request request,TranscodeEngine.Source input) throws IOException {
+  MediaExtractor e=new MediaExtractor();
+  try{
+   e.setDataSource(c,uri,null);long actual=0;
+   for(int i=0;i<e.getTrackCount();i++){
+    MediaFormat f=e.getTrackFormat(i);String mime=f.getString(MediaFormat.KEY_MIME);
+    if(f.containsKey(MediaFormat.KEY_DURATION))actual=Math.max(actual,f.getLong(MediaFormat.KEY_DURATION));
+    if(request.mode.video()&&mime!=null&&mime.startsWith("video/")){
+     int w=f.getInteger(MediaFormat.KEY_WIDTH),h=f.getInteger(MediaFormat.KEY_HEIGHT);
+     if(!((w==request.width&&h==request.height)||(w==request.height&&h==request.width)))throw new IOException("Размер кадра результата не совпадает с выбранным");
+    }
+   }
+   long expected=input.duration(request.mode);
+   if(actual<=0||Math.abs((double)actual-expected)>Math.max(3_000_000,expected*.03))throw new IOException("Длительность результата не соответствует исходной");
+  }finally{e.release();}
+ }
  static String run(Context c,JSONObject source,ConversionPolicy.Mode mode,String folder,ConversionPolicy.Control control,Progress progress) throws Exception {
+  return runInternal(c,source,mode,null,folder,control,progress);
+ }
+ static String runEncoded(Context c,JSONObject source,TranscodePolicy.Request request,String folder,ConversionPolicy.Control control,Progress progress) throws Exception {
+  return runInternal(c,source,null,request,folder,control,progress);
+ }
+ private static String runInternal(Context c,JSONObject source,ConversionPolicy.Mode mode,TranscodePolicy.Request request,String folder,ConversionPolicy.Control control,Progress progress) throws Exception {
   if(!RUN_LOCK.tryLock())throw new IOException("Другое преобразование уже выполняется");
   File staged=null;Uri dest=null;boolean owned=false,committed=false,publication=false;
   ContentResolver resolver=c.getContentResolver();
@@ -141,26 +163,39 @@ final class LocalConversion {
    if(!"content".equals(input.getScheme())&&!"file".equals(input.getScheme()))throw new IOException("Нужен локальный файл");
    if(!HistoryStore.bundleCurrent(c,source))throw new IOException("Запись изменилась");
    check(control);File dir=root(c);clean(dir);
-   long bytes=size(c,input);if(!ConversionPolicy.enough(new StatFs(dir.getPath()).getAvailableBytes(),bytes))throw new IOException("Недостаточно места или неизвестен размер исходного файла");
+   long bytes=size(c,input);
+   TranscodeEngine.Source inputInfo=null;long need=bytes;
+   if(request!=null){inputInfo=TranscodeEngine.inspect(c,input);TranscodeEngine.validate(inputInfo,request);need=request.estimate(inputInfo.duration(request.mode));}
+   if(bytes<=0||!ConversionPolicy.enough(new StatFs(dir.getPath()).getAvailableBytes(),need))throw new IOException("Недостаточно места или неизвестен размер исходного файла");
    FolderAccess.verify(c,folder);
-   progress.show("Ожидание обработки…");
-   while(!DownloadService.PUBLICATION_LOCK.tryLock(1,TimeUnit.SECONDS))check(control);
-   publication=true;check(control);
+   if(request==null){
+    progress.show("Ожидание обработки…");
+    while(!DownloadService.PUBLICATION_LOCK.tryLock(1,TimeUnit.SECONDS))check(control);
+    publication=true;check(control);
+   }
    // Reserve a uniquely named private staging file; never reuse queue partials.
    UUID token=UUID.randomUUID();staged=new File(dir,"convert-"+token+".tmp");
    if(!staged.createNewFile())throw new IOException("Не удалось создать временный файл");
-   progress.show("Переупаковка…");
-   List<String> expected=remux(c,input,source.getString("name"),staged,mode,control,progress);
+   progress.show(request==null?"Переупаковка…":"Перекодирование…");
+   List<String> expected=request==null?remux(c,input,source.getString("name"),staged,mode,control,progress):
+    TranscodeEngine.encode(c,input,staged,inputInfo,request,control,progress);
    check(control);long length=staged.length();
    if(length<=0)throw new IOException("Пустой результат");
    verify(c,Uri.fromFile(staged),expected);
+   if(request!=null){
+    verifyEncoded(c,Uri.fromFile(staged),request,inputInfo);
+    progress.show("Ожидание сохранения…");
+    while(!DownloadService.PUBLICATION_LOCK.tryLock(1,TimeUnit.SECONDS))check(control);
+    publication=true;check(control);
+   }
    if(folder.isEmpty()){
     File download=Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
     File base=download.exists()?download:Environment.getExternalStorageDirectory();
     if(!ConversionPolicy.enough(new StatFs(base.getPath()).getAvailableBytes(),length))throw new IOException("Недостаточно места для сохранения результата");
    }
    check(control);progress.show("Сохранение нового файла…");
-   String name=ConversionPolicy.outputName(source.getString("name"),mode,token);MediaSpec spec=mode.spec();
+   String name=request==null?ConversionPolicy.outputName(source.getString("name"),mode,token):request.outputName(source.getString("name"),token);
+   MediaSpec spec=request==null?mode.spec():request.mode.spec();
    if(folder.isEmpty()){
     ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,name);cv.put(MediaStore.Downloads.MIME_TYPE,spec.mime);cv.put(MediaStore.Downloads.RELATIVE_PATH,"Download/VidLode");cv.put(MediaStore.Downloads.IS_PENDING,1);
     dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);
@@ -177,14 +212,15 @@ final class LocalConversion {
    check(control);long actualSize=size(c,dest);
    if(actualSize>=0&&actualSize!=length)throw new IOException("Размер сохранённого файла не совпадает");
    verify(c,dest,expected);
+   if(request!=null)verifyEncoded(c,dest,request,inputInfo);
    JSONObject metadata=FileMetadata.read(c,dest);
    if(!control.commit())throw new IOException("Преобразование отменено");
    if(folder.isEmpty()){
     ContentValues done=new ContentValues();done.put(MediaStore.Downloads.IS_PENDING,0);
     if(resolver.update(dest,done,null,null)<=0)throw new IOException("Не удалось опубликовать результат");
    }
-   HistoryStore.addConversion(c,source,dest,name,length,SystemClock.elapsedRealtime()-started,spec,metadata);
-   committed=true;QueueDiagnostics.log(c,"local conversion completed mode="+mode.name()+" bytes="+length);
+   HistoryStore.addConversion(c,source,dest,name,length,SystemClock.elapsedRealtime()-started,spec,metadata,request==null?"Без перекодирования":"Перекодирование",request==null?"":request.label());
+   committed=true;QueueDiagnostics.log(c,"local conversion completed mode="+(request==null?mode.name():"encode_"+request.mode.name())+" bytes="+length);
    return name;
   }finally{
    if(owned&&!committed)try{
