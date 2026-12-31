@@ -32,7 +32,7 @@ jobs:
       - name: Run queue priority policy tests
         run: |
           mkdir -p "$RUNNER_TEMP/queue-tests"
-          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java app/src/main/java/ru/home/video/ParallelPolicy.java app/src/main/java/ru/home/video/ParallelRegistry.java tests/java/ParallelPolicyTest.java tests/java/ParallelRegistryTest.java app/src/main/java/ru/home/video/RecoveryPolicy.java tests/java/RecoveryPolicyTest.java tests/java/ParallelReductionTest.java app/src/main/java/ru/home/video/LibraryPolicy.java tests/java/LibraryPolicyTest.java app/src/main/java/ru/home/video/ByteFormat.java app/src/main/java/ru/home/video/ThumbnailPolicy.java app/src/main/java/ru/home/video/DownloadTimeline.java tests/java/MediaStatsFixTest.java app/src/main/java/ru/home/video/CategoryCatalog.java app/src/main/java/ru/home/video/SearchDiagnostics.java tests/java/CategoryAndSearchTest.java app/src/main/java/ru/home/video/GroupSelection.java app/src/main/java/ru/home/video/CrashReport.java tests/java/GroupAndCrashTest.java app/src/main/java/ru/home/video/SearchGate.java tests/java/SearchSafetyTest.java app/src/main/java/ru/home/video/ManagedCache.java tests/java/ManagedCacheTest.java app/src/main/java/ru/home/video/PartialFiles.java tests/java/PartialFilesTest.java app/src/main/java/ru/home/video/MediaSpec.java tests/java/MediaSpecTest.java app/src/main/java/ru/home/video/SubtitleSpec.java tests/java/SubtitleSpecTest.java app/src/main/java/ru/home/video/SubtitleBundle.java tests/java/SubtitleBundleTest.java app/src/main/java/ru/home/video/ConversionPolicy.java tests/java/ConversionPolicyTest.java app/src/main/java/ru/home/video/TranscodePolicy.java app/src/main/java/ru/home/video/FormatLabel.java tests/java/TranscodePolicyTest.java
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java app/src/main/java/ru/home/video/ParallelPolicy.java app/src/main/java/ru/home/video/ParallelRegistry.java tests/java/ParallelPolicyTest.java tests/java/ParallelRegistryTest.java app/src/main/java/ru/home/video/RecoveryPolicy.java tests/java/RecoveryPolicyTest.java tests/java/ParallelReductionTest.java app/src/main/java/ru/home/video/LibraryPolicy.java tests/java/LibraryPolicyTest.java app/src/main/java/ru/home/video/ByteFormat.java app/src/main/java/ru/home/video/ThumbnailPolicy.java app/src/main/java/ru/home/video/DownloadTimeline.java tests/java/MediaStatsFixTest.java app/src/main/java/ru/home/video/CategoryCatalog.java app/src/main/java/ru/home/video/SearchDiagnostics.java tests/java/CategoryAndSearchTest.java app/src/main/java/ru/home/video/GroupSelection.java app/src/main/java/ru/home/video/CrashReport.java tests/java/GroupAndCrashTest.java app/src/main/java/ru/home/video/SearchGate.java tests/java/SearchSafetyTest.java app/src/main/java/ru/home/video/ManagedCache.java tests/java/ManagedCacheTest.java app/src/main/java/ru/home/video/PartialFiles.java tests/java/PartialFilesTest.java app/src/main/java/ru/home/video/MediaSpec.java tests/java/MediaSpecTest.java app/src/main/java/ru/home/video/SubtitleSpec.java tests/java/SubtitleSpecTest.java app/src/main/java/ru/home/video/SubtitleBundle.java tests/java/SubtitleBundleTest.java app/src/main/java/ru/home/video/ConversionPolicy.java tests/java/ConversionPolicyTest.java app/src/main/java/ru/home/video/TranscodePolicy.java app/src/main/java/ru/home/video/FormatLabel.java tests/java/TranscodePolicyTest.java app/src/main/java/ru/home/video/QueueWidgetPolicy.java tests/java/QueueWidgetPolicyTest.java
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueuePriorityTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueueRunPolicyTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.DownloadMetricsTest
@@ -53,6 +53,7 @@ jobs:
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.SubtitleBundleTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.ConversionPolicyTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.TranscodePolicyTest
+          java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.QueueWidgetPolicyTest
       - name: Build pinned LAME MP3 encoder from source
         run: |
           sdkmanager 'ndk;28.2.13676358'
@@ -79,8 +80,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='49'" release/APK-INFO.txt
-          grep -F "versionName='1.2.0-alpha08'" release/APK-INFO.txt
+          grep -F "versionCode='50'" release/APK-INFO.txt
+          grep -F "versionName='1.2.1-alpha01'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libmp3lame.so'
@@ -94,6 +95,6 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.2.0-alpha08
+          name: VidLode-1.2.1-alpha01
           path: release/
           if-no-files-found: error

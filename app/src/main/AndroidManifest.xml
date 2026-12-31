@@ -8,5 +8,9 @@
 <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="VidLode" android:theme="@style/AppTheme" android:name="com.chaquo.python.android.PyApplication" android:allowBackup="false">
 <activity android:name="ru.home.video.MainActivity" android:launchMode="singleTask" android:documentLaunchMode="never" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter><meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/></activity>
 <service android:name="ru.home.video.DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
+<receiver android:name="ru.home.video.QueueWidget" android:label="VidLode — очередь" android:exported="false">
+<intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+<meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_queue_info"/>
+</receiver>
 <service android:name="ru.home.video.SearchService" android:exported="false" android:process=":search"/>
 </application></manifest>

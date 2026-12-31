@@ -139,13 +139,13 @@ public class DownloadService extends Service {
  }
  static void requestStart(Context context){
   if(QueueStore.paused(context)||QueueStore.blocked(context))return;
-  if(searches>0){resumeAfterSearch=true;return;}
+  if(searches>0){resumeAfterSearch=true;QueueWidget.request(context);return;}
   DownloadService service=instance;
   if(service!=null&&!service.stopping){service.pump();return;}
   if(launchPending)return;
   // Do not admit replacement workers while an old service is draining.
   if(workers.size()>0)return;
-  launchPending=true;refreshActive();
+  launchPending=true;refreshActive();QueueWidget.request(context);
   try{context.startForegroundService(new Intent(context,DownloadService.class).setAction("start"));}
   catch(Exception e){launchPending=false;refreshActive();QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);PartialCleanup.request(context);}
  }
@@ -162,7 +162,7 @@ public class DownloadService extends Service {
   boolean resume=resumeAfterSearch;resumeAfterSearch=false;
   if(resume&&!QueueStore.paused(context)&&!QueueStore.blocked(context))requestStart(context);
   else if(instance!=null)instance.pump();
-  PartialCleanup.request(context);
+  PartialCleanup.request(context);QueueWidget.request(context);
  }
  private final Runnable watchdog=new Runnable(){public void run(){
   long now=SystemClock.elapsedRealtime();
@@ -173,7 +173,7 @@ public class DownloadService extends Service {
     catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(DownloadService.this);}
    }
   }
-  notification();if(!stopping&&workers.size()>0)monitor.postDelayed(this,1000);
+  notification();QueueWidget.tick(DownloadService.this);if(!stopping&&workers.size()>0)monitor.postDelayed(this,1000);
  }};
  private final Handler monitor=new Handler(Looper.getMainLooper());
  @Override public void onCreate(){
@@ -251,7 +251,7 @@ public class DownloadService extends Service {
   for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("service_destroy");
   if(instance==this){instance=null;launchPending=false;refreshActive();}
   if(lock!=null&&lock.isHeld())lock.release();stopForeground(STOP_FOREGROUND_REMOVE);
-  logState(this,"service destroyed session="+session+" reason="+stopCause);QueueDiagnostics.closeSession(this,session);PartialCleanup.request(this);super.onDestroy();
+  logState(this,"service destroyed session="+session+" reason="+stopCause);QueueDiagnostics.closeSession(this,session);PartialCleanup.request(this);QueueWidget.request(this);super.onDestroy();
  }
  private void acquirePublication(Worker w,String phase) throws IOException {
   try{while(!w.cancelled){w.beat(phase);if(PUBLICATION_LOCK.tryLock(1,java.util.concurrent.TimeUnit.SECONDS)){if(w.cancelled){PUBLICATION_LOCK.unlock();break;}return;}}}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Ожидание прервано",e);}throw new IOException("Загрузка отменена");
@@ -342,6 +342,7 @@ public class DownloadService extends Service {
    if(workers.size()==0&&reason.isEmpty()&&(searches==0||!resumeAfterSearch))stopIdle();
    notification();
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);requestPause(this);if(workers.size()==0)stopIdle();}
+  finally{QueueWidget.request(this);}
  }
  public final class Callback {
   private final Worker w;private long lastCheckpoint;private boolean paired;
@@ -606,7 +607,7 @@ public class DownloadService extends Service {
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);QueueStore.pause(this);resumeAfterSearch=false;}
   finally{
    workers.release(w.job.taskId,w);refreshActive();
-   PartialCleanup.request(this);
+   QueueWidget.request(this);PartialCleanup.request(this);
    DownloadService current=instance;if(current!=null&&!current.stopping)current.pump();
   }
  }
