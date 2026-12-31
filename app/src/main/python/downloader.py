@@ -9,7 +9,7 @@ from live_rate import LiveRate, native_rate_scope
 from recovery import classify, search_failure
 from search_policy import SearchBudget, SearchRejected, reject_collection
 from size_policy import stream_size_info, combined_size, enrich_direct_sizes, positive
-from media_policy import native_selection, parse_selection, codec, webm_pair_compatible
+from media_policy import native_selection, parse_selection, codec, webm_pair_compatible, hls_selection, hls_vod
 from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
 def validate(url):
@@ -242,8 +242,9 @@ def formats(info):
     seen = set()
     from collections import Counter
     counts = Counter(f.get("format_id") for f in info.get("formats", []) if isinstance(f.get("format_id"), str))
+    can_remux_hls = hls_vod(info)
     for f in info.get('formats', []):
-        key = native_selection(f)
+        key = native_selection(f) or (hls_selection(f) if can_remux_hls else None)
         if key is None or key in seen or counts[f["format_id"]] != 1:
             continue
         seen.add(key)
@@ -253,6 +254,8 @@ def formats(info):
         rate = positive(f.get('tbr')) or positive(f.get('abr')) or positive(f.get('vbr'))
         resolution = (str(int(width))+' × '+str(int(height))) if width and height else str(int(height))+'p' if height else 'Видео'
         label = ('Только звук' if kind == 'audio' else resolution) + ' · ' + ext.upper()
+        if len(json.loads(key)) == 5:
+            label += ' · HLS · без перекодирования'
         if kind == 'video':
             label += ' · Без звука'
         for c in (codec(f.get('vcodec')), codec(f.get('acodec'))):
@@ -261,6 +264,8 @@ def formats(info):
         if rate:
             label += ' · '+str(round(rate))+' кбит/с'
         size, size_kind = combined_size(f, None, info.get('duration'))
+        if size and len(json.loads(key)) == 5:
+            size_kind = 'estimate'
         label += ' · ' + (('≈ ' if size_kind != 'exact' else '') + format_size(size) if size else 'Размер неизвестен')
         groups[kind].append((key, label, height, rate))
     # Each compatible video gets one best explicit audio representation.
@@ -304,7 +309,8 @@ def selected_size_info(info, fmt):
     video, audio = find_format(info, v), find_format(info, a)
     if not video or (a and not audio):
         return 0, 'unknown'
-    return combined_size(video, audio, info.get('duration'))
+    size, kind = combined_size(video, audio, info.get('duration'))
+    return size, ('estimate' if size and len(json.loads(fmt)) == 5 else kind)
 
 
 def selected_size(info, fmt):
@@ -339,7 +345,7 @@ def _inspect(url, callback=None, size_probe_limit=6):
     for f in fs:
         size, kind = selected_size_info(info, f[0])
         _, _, ext, media_kind = parse_selection(f[0])
-        result.append({'id':f[0],'label':f[1],'size':size,'sizeKind':kind,'extension':ext,'kind':media_kind,'native':len(json.loads(f[0])) == 4})
+        result.append({'id':f[0],'label':f[1],'size':size,'sizeKind':kind,'extension':ext,'kind':media_kind,'native':len(json.loads(f[0])) != 2})
     return json.dumps({'videoId':str(info.get('extractor_key') or info.get('extractor') or '') + ':' + str(info['id']) if info.get('id') else '', 'title':info.get('title','Видео'),'duration':info.get('duration') or 0,'thumbnail':info.get('thumbnail') or '', 'formats':result, 'subtitles':list(subtitle_choices(info))},ensure_ascii=False)
 
 def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
@@ -348,6 +354,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     check_cancelled(callback)
     video,audio,extension,media_kind=parse_selection(fmt)
     webm_pair = extension == 'webm' and audio is not None
+    hls_remux = len(json.loads(fmt)) == 5
     if webm_pair:
         # Exact identity, including on resume if the preferred audio changed.
         videos = [f for f in info.get('formats', []) if f.get('format_id') == video]
@@ -394,10 +401,13 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                     # block size and one fragment worker; retain the initial
                     # static rate as fallback for non-native downloaders.
                     opts.update(buffersize=64*1024, noresizebuffer=True, concurrent_fragment_downloads=1, hls_prefer_native=True)
+                if hls_remux:
+                    # No ffmpeg fixup and no silently missing fragments on this path.
+                    opts.update(hls_prefer_native=True, skip_unavailable_fragments=False, fixup='never', concurrent_fragment_downloads=1)
                 scope = native_rate_scope(LiveRate(callback)) if live_rate else nullcontext()
                 with scope, yt_dlp.YoutubeDL(opts) as y:
                     source=copy.deepcopy(info)
-                    if len(json.loads(fmt)) == 4:
+                    if len(json.loads(fmt)) != 2:
                         source['formats']=[copy.deepcopy(selected)]
                     result=y.process_ie_result(source, download=True)
                     if callback.cancelled():
@@ -417,6 +427,26 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                 # Short polling keeps cancellation responsive during backoff.
                 cancel_sleep((2, 5)[attempt], callback)
                 notify_retry(callback)
+    if hls_remux:
+        source = fetch(video, 0, 'hls-source.%(ext)s')
+        check_cancelled(callback)
+        out = os.path.join(directory, 'hls-remuxed.' + extension)
+        if (not os.path.isfile(source) or not os.path.getsize(source)
+                or os.path.islink(source) or os.path.dirname(os.path.realpath(source)) != os.path.realpath(directory)
+                or os.path.realpath(source) == os.path.realpath(out)):
+            raise ValueError('Некорректный исходный файл HLS')
+        try:
+            if os.path.lexists(out):
+                os.remove(out)
+            callback.remuxHls(source, out, media_kind)
+            check_cancelled(callback)
+            if not os.path.isfile(out) or not os.path.getsize(out) or os.path.islink(out):
+                raise ValueError('Не получен готовый файл HLS')
+        except Exception:
+            if os.path.lexists(out):
+                os.remove(out)
+            raise
+        return finish(out)
     v=fetch(video,0,('audio' if media_kind == 'audio' else 'video')+'.%(ext)s')
     if len(json.loads(fmt)) == 4 and (not os.path.isfile(v) or os.path.splitext(v)[1].lower() != '.'+extension):
         raise ValueError('Полученный файл не соответствует выбранному формату')

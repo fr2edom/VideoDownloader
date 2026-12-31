@@ -371,6 +371,59 @@ public class DownloadService extends Service {
    try{mergeTracks(v,a,out,true);}
    catch(IOException|RuntimeException e){if(!w.cancelled)w.failure="Не удалось объединить дорожки WebM; исходные потоки сохранены";throw e;}
   }
+  // A native HLS download may contain MPEG-TS or fragmented MP4 bytes even
+  // if its extractor advertised .mp4. Write a real MP4/M4A, never just rename.
+  public void remuxHls(String source,String out,String kind) throws IOException {
+   w.beat("merge");w.detail="Переупаковка HLS";w.unknown=true;
+   acquirePublication(w,"merge_wait");try{
+    if(w.cancelled)throw new IOException("Загрузка отменена");
+    w.beat("merge");
+    File input=new File(source),output=new File(out),root=w.dir.getCanonicalFile();
+    if(!input.isFile()||input.length()<=0||Files.isSymbolicLink(input.toPath())
+       ||!root.equals(input.getCanonicalFile().getParentFile())||!root.equals(output.getCanonicalFile().getParentFile())
+       ||input.getCanonicalFile().equals(output.getCanonicalFile())||output.exists()
+       ||!MediaSpec.hlsOutput("audio".equals(kind)?"m4a":"mp4",kind))
+     throw new IOException("Некорректные временные файлы HLS");
+    long free=new StatFs(root.getAbsolutePath()).getAvailableBytes();
+    if(free<RESERVE||input.length()>free-RESERVE){w.failure="Недостаточно места для переупаковки HLS; исходный поток сохранён";throw new IOException(w.failure);}
+    android.media.MediaExtractor e=new android.media.MediaExtractor();android.media.MediaMuxer mux=null;
+    try{
+     e.setDataSource(source);
+     int count=e.getTrackCount(),videos=0,audios=0;
+     int[] mapped=new int[count];java.util.Arrays.fill(mapped,-1);
+     boolean[] written=new boolean[count];
+     mux=new android.media.MediaMuxer(out,android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+     for(int i=0;i<count;i++){
+      android.media.MediaFormat f=e.getTrackFormat(i);String mime=f.getString(android.media.MediaFormat.KEY_MIME);
+      if(mime==null||(!mime.startsWith("video/")&&!mime.startsWith("audio/")))continue;
+      if(!MediaSpec.hlsMime(mime))throw new IOException("Несовместимый кодек HLS");
+      if(mime.startsWith("video/"))videos++;else audios++;
+      mapped[i]=mux.addTrack(f);e.selectTrack(i);
+     }
+     if(!MediaSpec.hlsTrackCounts(kind,videos,audios))throw new IOException("Дорожки HLS не соответствуют выбору");
+     mux.start();
+     java.nio.ByteBuffer buf=java.nio.ByteBuffer.allocateDirect(1024*1024);
+     android.media.MediaCodec.BufferInfo bi=new android.media.MediaCodec.BufferInfo();
+     // Keep the source timestamps and sample order across audio/video.
+     while(e.getSampleTrackIndex()>=0){
+      if(w.cancelled)throw new IOException("Загрузка отменена");w.beat("merge");
+      int i=e.getSampleTrackIndex(),flags=e.getSampleFlags();long pts=e.getSampleTime(),size=e.getSampleSize();
+      if(i>=count||mapped[i]<0||pts<0||size<=0||size>32L*1024*1024
+         ||(flags&(android.media.MediaExtractor.SAMPLE_FLAG_ENCRYPTED|android.media.MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME))!=0)
+       throw new IOException("Некорректный медиасэмпл HLS");
+      if(size>buf.capacity())buf=java.nio.ByteBuffer.allocateDirect((int)size);
+      buf.clear();int n=e.readSampleData(buf,0);
+      if(n!=size)throw new IOException("Неполный медиасэмпл HLS");
+      bi.set(0,n,pts,(flags&android.media.MediaExtractor.SAMPLE_FLAG_SYNC)!=0?android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
+      mux.writeSampleData(mapped[i],buf,bi);written[i]=true;e.advance();
+     }
+     for(int i=0;i<count;i++)if(mapped[i]>=0&&!written[i])throw new IOException("Пустая дорожка HLS");
+     if(w.cancelled)throw new IOException("Загрузка отменена");
+     mux.stop();
+    }finally{try{if(mux!=null)mux.release();}finally{e.release();}}
+   }catch(IOException|RuntimeException e){if(!w.cancelled&&w.failure.isEmpty())w.failure="Не удалось переупаковать HLS; исходный поток сохранён";throw e;}
+   finally{PUBLICATION_LOCK.unlock();}
+  }
   private void mergeTracks(String v,String a,String out,boolean webm) throws IOException {
    w.beat("merge");w.detail="Объединение видео и звука";w.unknown=true;
    // Serialize muxers and final publication to bound storage and memory load.
@@ -446,6 +499,7 @@ public class DownloadService extends Service {
    boolean webmPair=selection.length()==4&&!selection.isNull(1)&&"webm".equals(selection.optString(2))&&"av".equals(selection.optString(3));
    if(selection.length()==2)spec=MediaSpec.legacy();
    else if(selection.length()==4&&(selection.isNull(1)||webmPair))spec=new MediaSpec(selection.getString(2),selection.getString(3));
+   else if(selection.length()==5&&selection.isNull(1)&&"hls-remux".equals(selection.optString(4))&&MediaSpec.hlsOutput(selection.optString(2),selection.optString(3)))spec=new MediaSpec(selection.getString(2),selection.getString(3));
    else throw new IOException("Некорректный формат задания");
    final String outputName=spec.outputName(j.title);
    SubtitleSpec subs=SubtitleSpec.parse(j.subtitle);if(!j.subtitle.isEmpty()&&subs==null)throw new IOException("Некорректный выбор субтитров");

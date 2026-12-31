@@ -35,6 +35,18 @@ final class MediaSpec {
   if(mime==null)throw new IllegalArgumentException("Контейнер");
  }
  static MediaSpec legacy(){return new MediaSpec("mp4","av");}
+ static boolean hlsOutput(String extension,String kind){
+  return ("mp4".equals(extension)&&("av".equals(kind)||"video".equals(kind)))
+    ||("m4a".equals(extension)&&"audio".equals(kind));
+ }
+ static boolean hlsMime(String mime){
+  return "video/avc".equals(mime)||"audio/mp4a-latm".equals(mime);
+ }
+ static boolean hlsTrackCounts(String kind,int videos,int audios){
+  return ("av".equals(kind)&&videos==1&&audios==1)
+    ||("video".equals(kind)&&videos==1&&audios==0)
+    ||("audio".equals(kind)&&videos==0&&audios==1);
+ }
  static boolean webmPair(String videoMime,String audioMime){
   return ("video/x-vnd.on2.vp8".equals(videoMime)||"video/x-vnd.on2.vp9".equals(videoMime))
     &&("audio/vorbis".equals(audioMime)||"audio/opus".equals(audioMime));

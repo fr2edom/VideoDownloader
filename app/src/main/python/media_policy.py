@@ -1,6 +1,8 @@
 """Explicit, resumable source formats; no conversion or speculative codec inference."""
 import json
 import re
+import math
+from urllib.parse import urlparse
 
 VIDEO_EXT = frozenset('mp4 m4v mkv webm mov avi mpg mpeg ts mts m2ts flv f4v wmv asf 3gp 3g2 ogv vob'.split())
 AUDIO_EXT = frozenset('mp3 aac m4a flac wav opus ogg oga alac wma aiff aif amr ac3 eac3 dts mka mp4 webm mkv 3gp 3g2 asf'.split())
@@ -34,6 +36,47 @@ def native_selection(f):
     return json.dumps([f['format_id'], None, ext, kind])
 
 
+def hls_vod(info):
+    """Offer the new path only for finite, recorded media reported by the extractor."""
+    if isinstance(info.get('duration'), bool):
+        return False
+    try:
+        duration = float(info.get('duration') or 0)
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return (not info.get('is_live') and info.get('live_status') in (None, 'not_live', 'was_live')
+            and math.isfinite(duration) and duration > 0)
+
+
+def hls_selection(f):
+    """Separate identity for an HLS input remuxed locally to actual MP4/M4A.
+    Do not enable external HLS, unknown codecs, or arbitrary container conversion.
+    """
+    if (f.get('protocol') != 'm3u8_native' or f.get('has_drm')
+            or not safe_id(f.get('format_id')) or f.get('ext') not in ('mp4', 'm4a', 'ts')):
+        return None
+    try:
+        url = urlparse(f.get('url') or '')
+        if url.scheme not in ('http', 'https') or not url.hostname or url.username or url.password:
+            return None
+    except (TypeError, ValueError, AttributeError):
+        return None
+    v, a = codec(f.get('vcodec')), codec(f.get('acodec'))
+    aac = a in ('aac', 'mp4a.40') or a.startswith('mp4a.40.')
+    if v == 'none' and aac:
+        ext, kind = 'm4a', 'audio'
+    elif (v in ('avc', 'avc1', 'avc3', 'h264') or v.startswith(('avc1.', 'avc3.'))):
+        if a == 'none':
+            ext, kind = 'mp4', 'video'
+        elif aac:
+            ext, kind = 'mp4', 'av'
+        else:
+            return None
+    else:
+        return None
+    return json.dumps([f['format_id'], None, ext, kind, 'hls-remux'])
+
+
 def webm_pair_compatible(video, audio):
     """No codecs are converted. Only explicit, independently fetchable WebM tracks."""
     if not video or not audio or video.get('ext') != 'webm' or audio.get('ext') != 'webm':
@@ -52,6 +95,11 @@ def parse_selection(value):
         raise ValueError('Некорректный формат')
     if len(key) == 2 and isinstance(key[0], str) and key[0] and (key[1] is None or isinstance(key[1], str) and key[1]):
         return key[0], key[1], 'mp4', 'av'
+    if len(key) == 5:
+        fid, audio, ext, kind, mode = key
+        if (safe_id(fid) and audio is None and mode == 'hls-remux'
+                and ((ext == 'mp4' and kind in ('av', 'video')) or (ext == 'm4a' and kind == 'audio'))):
+            return fid, None, ext, kind
     if len(key) == 4:
         fid, audio, ext, kind = key
         if safe_id(fid) and safe_id(audio) and fid != audio and ext == 'webm' and kind == 'av':
