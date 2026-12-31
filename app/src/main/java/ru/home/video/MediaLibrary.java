@@ -45,6 +45,8 @@ final class MediaLibrary {
  private final LinkedHashMap<String,Record> records=new LinkedHashMap<>();
  private volatile boolean visible=false,closed=false;
  private boolean scanning=false,scanAgain=false,observerRegistered=false,invalidHistory=false,actionPending=false;
+ private ConversionPolicy.Control conversionControl;
+ private AlertDialog conversionDialog;
  private int filter=0,sort=0;
  private String selectedCategory=null,raw="",query="";
  private final Runnable changed=()->scan(true);
@@ -65,7 +67,7 @@ final class MediaLibrary {
   final boolean favorite;
   Record(JSONObject j){
    this.j=j;id=j.optString("recordId");uri=j.optString("uri");title=j.optString("name","Видео");category=j.optString("category","");
-   source=sourceName(j.optString("url"));date=j.optLong("date");bytes=Math.max(0,j.optLong("bytes"));favorite=j.optBoolean("favorite");
+   source=j.optBoolean("localConversion")?"Локальное преобразование":sourceName(j.optString("url"));date=j.optLong("date");bytes=Math.max(0,j.optLong("bytes"));favorite=j.optBoolean("favorite");
    key=id+"|"+date+"|"+uri;
   }
   LibraryPolicy.Item item(Probe p){return new LibraryPolicy.Item(id,uri,title,category,source,date,bytes,favorite,p==null?LibraryPolicy.UNKNOWN:p.state,p==null?-1:p.bytes);}
@@ -79,7 +81,7 @@ final class MediaLibrary {
   }catch(Exception e){return "";}
  }
  MediaLibrary(MainActivity a){
-  this.a=a;view=new LinearLayout(a);view.setOrientation(LinearLayout.VERTICAL);
+  this.a=a;actions.execute(()->LocalConversion.cleanStale(a.getApplicationContext()));view=new LinearLayout(a);view.setOrientation(LinearLayout.VERTICAL);
   LinearLayout controls=new LinearLayout(a);controls.setGravity(Gravity.CENTER_VERTICAL);view.addView(controls,new LinearLayout.LayoutParams(-1,-2));
   filterButton=a.styled("Вид",R.drawable.ui_search);categoryButton=a.styled("Категории",R.drawable.ui_folder);Button refresh=a.styled("Проверить",R.drawable.ui_search);
   for(Button b:new Button[]{filterButton,categoryButton,refresh})controls.addView(b,new LinearLayout.LayoutParams(0,-2,1));
@@ -107,7 +109,7 @@ final class MediaLibrary {
   }
  }
  void close(){
-  setVisible(false);closed=true;main.removeCallbacksAndMessages(null);scanner.shutdownNow();thumbWorker.shutdownNow();actions.shutdownNow();covers.evictAll();pending.clear();failed.clear();
+  setVisible(false);closed=true;if(conversionControl!=null)conversionControl.cancel();if(conversionDialog!=null)conversionDialog.dismiss();main.removeCallbacksAndMessages(null);scanner.shutdownNow();thumbWorker.shutdownNow();actions.shutdownNow();covers.evictAll();pending.clear();failed.clear();
  }
  void refresh(String data,String q){
   if(closed)return;boolean changedRaw=!data.equals(raw),changedQuery=!q.equals(query);
@@ -340,17 +342,67 @@ final class MediaLibrary {
  }
  private void toggleFavorite(Record r){try{if(!HistoryStore.toggleFavorite(a,r.id))toast("Запись больше недоступна");refreshFromStore();}catch(RuntimeException e){toast("Не удалось сохранить избранное");}}
  private void recordMenu(Record r){
-  ArrayList<String> labels=new ArrayList<>(Arrays.asList("Открыть файл","Поделиться файлом","Информация о файле",r.favorite?"Убрать из избранного":"Добавить в избранное","Категория","Статистика загрузки"));
+  ArrayList<String> labels=new ArrayList<>(Arrays.asList("Открыть файл","Поделиться файлом","Информация о файле",r.favorite?"Убрать из избранного":"Добавить в избранное","Категория",r.j.optBoolean("localConversion")?"Информация о преобразовании":"Статистика загрузки"));
   Probe p=probes.get(r.key);boolean retry=p!=null&&p.state==LibraryPolicy.UNAVAILABLE&&!r.j.optString("url").isEmpty();
+  if(p==null||p.state!=LibraryPolicy.UNAVAILABLE)labels.add("Преобразовать формат");
   if(retry)labels.add("Скачать повторно");labels.add("Убрать из медиатеки");if(BundleStorage.canDelete(r.j))labels.add("Удалить видео и субтитры");
   a.dialog().setTitle("Управление файлом").setItems(labels.toArray(new String[0]),(d,w)->{
    if(!current(r)){toast("Запись изменилась");return;}
    String selected=labels.get(w);
+   if("Преобразовать формат".equals(selected)){conversionOptions(r);return;}
    if("Удалить видео и субтитры".equals(selected)){deleteBundle(r);return;}
    if("Убрать из медиатеки".equals(selected)){remove(r);return;}
    if("Скачать повторно".equals(selected)){retryMissing(r);return;}
-   switch(w){case 0:checkAction(r,0);break;case 1:checkAction(r,1);break;case 2:details(r);break;case 3:toggleFavorite(r);break;case 4:assignCategory(r);break;case 5:a.showHistoryMetrics(r.j);break;}
+   switch(w){case 0:checkAction(r,0);break;case 1:checkAction(r,1);break;case 2:details(r);break;case 3:toggleFavorite(r);break;case 4:assignCategory(r);break;case 5:if(r.j.optBoolean("localConversion"))details(r);else a.showHistoryMetrics(r.j);break;}
   }).setNegativeButton("Отмена",null).show();
+ }
+
+ private void conversionOptions(Record r){
+  if(closed||actionPending)return;actionPending=true;
+  actions.execute(()->{
+   List<ConversionPolicy.Mode> choices;String error="";
+   try{choices=LocalConversion.inspect(a.getApplicationContext(),localUri(r),r.title);}
+   catch(Exception e){choices=Collections.emptyList();error="Не удалось прочитать дорожки локального файла";}
+   final List<ConversionPolicy.Mode> modes=choices;final String failure=error;
+   main.post(()->{
+    actionPending=false;if(closed||!visible||!current(r))return;
+    if(!failure.isEmpty()){toast(failure);return;}
+    if(modes.isEmpty()){a.dialog().setTitle("Преобразование формата").setMessage("Для дорожек этого файла нет доступного преобразования без перекодирования. Исходный файл не изменён.").setPositiveButton("Закрыть",null).show();return;}
+    String[] labels=new String[modes.size()];for(int i=0;i<modes.size();i++)labels[i]=modes.get(i).label;
+    a.dialog().setTitle("Преобразовать без перекодирования").setItems(labels,(d,w)->{
+     ConversionPolicy.Mode mode=modes.get(w);
+     String folder=QueueStore.prefs(a).getString("folder","");
+     a.dialog().setTitle(mode.label).setMessage("Будет создан новый файл в "+FolderAccess.label(folder)+". Исходный файл, его субтитры и статистика останутся без изменений. В копию переходят только выбранные медиа-дорожки. Нужен свободный объём для временного и готового файла.").setNegativeButton("Отмена",null).setPositiveButton("Преобразовать",(q,x)->startConversion(r,mode,folder)).show();
+    }).setNegativeButton("Отмена",null).show();
+   });
+  });
+ }
+ private void startConversion(Record r,ConversionPolicy.Mode mode,String folder){
+  if(closed||actionPending||!current(r))return;
+  actionPending=true;
+  final ConversionPolicy.Control control=new ConversionPolicy.Control();conversionControl=control;
+  final AlertDialog dialog=a.dialog().setTitle("Преобразование").setMessage("Подготовка…").setNegativeButton("Отменить",null).setCancelable(false).create();
+  conversionDialog=dialog;dialog.show();
+  dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{
+   boolean cancelled=control.cancel();dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+   dialog.setMessage(cancelled?"Отмена запрошена…":"Завершается сохранение…");
+  });
+  actions.execute(()->{
+   String result;boolean ok=false;
+   try{result="Сохранено: "+LocalConversion.run(a.getApplicationContext(),r.j,mode,folder,control,message->main.post(()->{
+    if(!closed&&conversionDialog==dialog&&!control.cancelled())dialog.setMessage(message);
+   }));ok=true;}
+   catch(Exception e){
+    QueueDiagnostics.log(a,"local conversion "+(control.cancelled()?"cancelled":"failed")+" mode="+mode.name()+" error="+e.getClass().getSimpleName());
+    result=control.cancelled()?"Преобразование отменено. Исходный файл сохранён.":"Не удалось преобразовать файл. Исходный файл сохранён. "+(e instanceof java.io.IOException&&e.getMessage()!=null?e.getMessage():"Формат или хранилище не поддерживается");
+   }
+   final String message=result;final boolean saved=ok;
+   main.post(()->{
+    actionPending=false;conversionControl=null;conversionDialog=null;if(closed)return;
+    dialog.dismiss();refreshFromStore();scan(true);
+    a.dialog().setTitle(saved?"Преобразование завершено":"Преобразование").setMessage(message).setPositiveButton("Закрыть",null).show();
+   });
+  });
  }
  private void retryMissing(Record r){
   if(closed||actionPending)return;actionPending=true;
@@ -422,7 +474,7 @@ final class MediaLibrary {
     addDetail(panel,"Название",r.title);addDetail(panel,"Состояние",state(p));addDetail(panel,"Размер",size(r,p));addDetail(panel,"Дата загрузки",date(r));
     addDetail(panel,"Источник",r.source.isEmpty()?"—":r.source);addDetail(panel,"Категория",r.category.isEmpty()?"Без категории":r.category);addDetail(panel,"Избранное",r.favorite?"Да":"Нет");
     addDetail(panel,"Длительность медиа",duration(meta[0]));String resolution=meta[1]!=null&&meta[2]!=null?meta[1]+" × "+meta[2]+("90".equals(meta[4])||"270".equals(meta[4])?" · поворот "+meta[4]+"°":""):"—";
-    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));if(!r.j.optString("bundleFolder").isEmpty())addDetail(panel,"Папка комплекта",r.j.optString("bundleFolder"));
+    addDetail(panel,"Разрешение",resolution);addDetail(panel,"Битрейт",bitrate(meta[3]));if(r.j.optBoolean("localConversion")){addDetail(panel,"Исходный файл",r.j.optString("convertedFrom","—"));addDetail(panel,"Время преобразования",MainActivity.elapsed(r.j.optLong("conversionDurationMs")));addDetail(panel,"Метод","Без перекодирования");}else addDetail(panel,"Время загрузки",r.j.optString("duration","—"));addDetail(panel,"Субтитры",SubtitleSpec.label(r.j.optString("subtitle")));if(!r.j.optString("subtitleName").isEmpty())addDetail(panel,"Файл субтитров",r.j.optString("subtitleName"));if(!r.j.optString("bundleFolder").isEmpty())addDetail(panel,"Папка комплекта",r.j.optString("bundleFolder"));
     ScrollView scroll=new ScrollView(a);scroll.addView(panel);a.dialog().setTitle("Информация о файле").setView(scroll).setPositiveButton("Закрыть",null).show();
    });
   });

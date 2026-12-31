@@ -19,7 +19,7 @@ public class DownloadService extends Service {
  private static final long RESERVE=64L*1024*1024;
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static final ParallelRegistry<Worker> workers=new ParallelRegistry<>();
- private static final java.util.concurrent.locks.ReentrantLock PUBLICATION_LOCK=new java.util.concurrent.locks.ReentrantLock(true);
+ static final java.util.concurrent.locks.ReentrantLock PUBLICATION_LOCK=new java.util.concurrent.locks.ReentrantLock(true);
  static volatile DownloadService instance;
  static volatile boolean active=false;
  static volatile int searches=0,globalRateKiB=0;

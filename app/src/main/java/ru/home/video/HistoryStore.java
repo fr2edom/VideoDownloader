@@ -21,6 +21,18 @@ final class HistoryStore {
    if(!current.optString(key).equals(expected.optString(key)))return false;
   return true;
  }
+
+ static synchronized void addConversion(Context c,JSONObject expected,Uri uri,String name,long bytes,long ms,MediaSpec spec,JSONObject metadata) throws JSONException {
+  JSONArray entries=new JSONArray(raw(c));JSONObject source=find(entries,expected.optString("recordId"));
+  if(!sameBundle(source,expected))throw new IllegalStateException("Исходная запись изменилась");
+  String id=UUID.randomUUID().toString();
+  JSONObject item=new JSONObject().put("recordId",id).put("taskId","").put("videoId","").put("url","")
+   .put("uri",uri.toString()).put("name",name).put("bytes",bytes).put("date",System.currentTimeMillis())
+   .put("category",source.optString("category","")).put("favorite",false).put("metrics","")
+   .put("fileMetadata",metadata).put("mimeType",spec.mime).put("extension",spec.extension).put("mediaKind",spec.kind)
+   .put("convertedFrom",source.optString("name")).put("conversionDurationMs",ms).put("localConversion",true);
+  entries.put(item);persist(c,entries);
+ }
  static synchronized boolean bundleCurrent(Context c,JSONObject expected){
   try{return sameBundle(find(new JSONArray(raw(c)),expected.optString("recordId")),expected);}
   catch(JSONException e){throw new IllegalStateException("Ошибка чтения комплекта",e);}
