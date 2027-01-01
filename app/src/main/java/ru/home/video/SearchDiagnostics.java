@@ -14,7 +14,8 @@ final class SearchDiagnostics {
    case "queue_busy":case "no_full_video":
    case "js_runtime_missing":case "js_ejs_missing":case "js_runtime_error":
    case "auth_required":case "bot_verification":case "age_restricted":case "members_only":
-   case "youtube_skipped":case "video_unavailable":case "geo_restricted":return value;
+   case "youtube_skipped":case "video_unavailable":case "geo_restricted":
+   case "session_invalid":case "session_scope":case "session_empty":case "session_file_error":return value;
    default:return "unknown";
   }
  }
@@ -202,6 +203,10 @@ final class SearchDiagnostics {
    case "worker_exit":return "Процесс поиска завершился. Можно повторить поиск без перезапуска приложения.";
    case "queue_busy":return "Текущая загрузка не успела остановиться. Поиск отменён; попробуйте позже.";
    case "cancelled":return "Поиск отменён.";
+   case "session_invalid":return "Некорректный файл cookies. Требуется Netscape HTTP Cookie File размером до 64 КиБ.";
+   case "session_scope":return "Файл содержит данные других сайтов или ссылка не относится к YouTube. Используйте файл только для youtube.com.";
+   case "session_empty":return "Нет действующих защищённых cookies YouTube. Сетевой запрос не отправлен.";
+   case "session_file_error":return "Не удалось прочитать выбранный файл cookies. Сетевой запрос не отправлен.";
    case "invalid":return "Введите поддерживаемую HTTPS-ссылку на видео.";
    default:return "Не удалось получить информацию о видео. Сохраните диагностический журнал.";
   }

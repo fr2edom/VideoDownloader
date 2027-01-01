@@ -47,6 +47,11 @@ public final class SearchService extends Service {
   if(active!=0){send(reply,ERROR,id,null,"worker_exit");return true;}
   String url=msg.getData().getString("url","");
   boolean diagnose=msg.getData().getBoolean("diagnose",false);
+  final String session=msg.getData().getString("session");
+  msg.getData().remove("session");
+  if(session!=null&&(diagnose||session.isEmpty()||session.length()>65536||SearchDiagnostics.youtubeVideoUrl(url).isEmpty())){
+   send(reply,ERROR,id,null,"session_invalid");return true;
+  }
   String rejected=diagnose?"":SearchDiagnostics.preflight(url);
   if(!rejected.isEmpty()){send(reply,ERROR,id,null,rejected);return true;}
   final int probe=msg.getData().getInt("probe",6);
@@ -62,7 +67,10 @@ public final class SearchService extends Service {
      send(reply,RUNTIME_CHECK,id,check,null);
      if(diagnose)data=new org.json.JSONObject().put("runtime",check).toString();
     }
-    if(!diagnose&&!cb.cancelled)data=Python.getInstance().getModule("downloader").callAttr("inspect",url,cb,probe).toString();
+    if(!diagnose&&!cb.cancelled){
+     if(session!=null)data=Python.getInstance().getModule("downloader").callAttr("inspect_session",url,cb,session).toString();
+     else data=Python.getInstance().getModule("downloader").callAttr("inspect",url,cb,probe).toString();
+    }
     if(data!=null&&data.length()>200000){data=null;reason="extractor_error";}
    }catch(Exception e){reason=cb.reason;}
    final String result=data,why=reason;

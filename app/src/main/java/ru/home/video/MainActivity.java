@@ -162,6 +162,56 @@ public class MainActivity extends Activity {
   try{startActivity(Intent.createChooser(intent,link.isEmpty()?"Открыть YouTube":"Открыть это видео"));}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"Нет приложения для открытия YouTube",Toast.LENGTH_LONG).show();}
  }
  private String youtubeRuntimeResult="QuickJS и EJS: проверка не запущена";
+ private static final int PICK_YOUTUBE_SESSION=45, MAX_SESSION_BYTES=65536;
+ private String pendingSessionUrl="";
+ private void chooseYouTubeSession(String target){
+  if(busy||target.isEmpty())return;
+  dialog().setTitle("Испытание 1 — cookies").setMessage("Выберите вручную файл Netscape cookies только для youtube.com. Это чувствительные данные: используйте только собственную сессию и видео, доступ к которому разрешён. Не используйте основной аккаунт. Приложение выполнит один поиск метаданных, не скачивая видео, не записывая cookies на диск и не отправляя их в журнал.").setNegativeButton("Отмена",null).setPositiveButton("Выбрать файл",(d,w)->{
+   pendingSessionUrl=target;
+   Intent pick=new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+   try{startActivityForResult(pick,PICK_YOUTUBE_SESSION);}catch(android.content.ActivityNotFoundException e){pendingSessionUrl="";Toast.makeText(this,"Нет приложения для выбора файла",Toast.LENGTH_LONG).show();}
+  }).show();
+ }
+ private String readSession(Uri source) throws Exception{
+  try(InputStream in=getContentResolver().openInputStream(source);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+   if(in==null)throw new SearchClient.Failure("session_file_error");
+   byte[] buffer=new byte[4096];int n;
+   while((n=in.read(buffer))!=-1){if(n==0)continue;if(out.size()+n>MAX_SESSION_BYTES)throw new SearchClient.Failure("session_invalid");out.write(buffer,0,n);}
+   byte[] bytes=out.toByteArray();
+   try{return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();}
+   catch(java.nio.charset.CharacterCodingException e){throw new SearchClient.Failure("session_invalid");}
+   finally{java.util.Arrays.fill(bytes,(byte)0);java.util.Arrays.fill(buffer,(byte)0);}
+  }catch(SearchClient.Failure e){throw e;}catch(Exception e){throw new SearchClient.Failure("session_file_error");}
+ }
+ private void runYouTubeSession(Uri source,String target){
+  if(busy||target.isEmpty())return;
+  showAdd();url.setText(target);emptyResult();result.removeAllViews();setBusy(true);
+  final int generation=beginSearch(false,1);final long deadline=SearchGate.deadline(android.os.SystemClock.elapsedRealtime(),target);
+  status.setTextColor(0xffeeeeee);status.setText("Испытание 1 — cookies");details.setText("Чтение выбранного файла…");
+  result.addView(progress,new LinearLayout.LayoutParams(dp(48),dp(48)));result.addView(status);result.addView(details);result.addView(cancel);
+  new Thread(()->{
+   String outcome="unknown";int count=0;
+   try{
+    String session=readSession(source);
+    if(searchCancelled(generation))throw new SearchClient.Failure("cancelled");
+    awaitSearchIdle(generation,deadline);
+    JSONObject data=SearchClient.inspectSession(this,target,session,deadline,()->searchCancelled(generation),n->{if(!searchCancelled(generation))details.setText(n==0?"Проверка локального движка…":"Проверка метаданных: 1 попытка");});
+    session=null;count=data.getInt("formatsCount");outcome=count>0?"metadata_found":"no_formats";
+   }catch(Exception e){outcome=searchReason(e);}
+   final String reason=outcome;final int formats=count;
+   if(!searchCancelled(generation))QueueDiagnostics.log(this,"youtube cookies_test result="+reason+" formats="+formats);
+   handler.post(()->{if(!searchGate.owns(generation))return;try{
+    if(isDestroyed()||isFinishing()||searchCancelled(generation))return;
+    setBusy(false);emptyResult();result.removeAllViews();result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+    TextView title=text("Испытание 1 — cookies",18);title.setTextColor(0xff80b82d);result.addView(title);
+    boolean ok="metadata_found".equals(reason);
+    TextView resultText=text(ok?"Метаданные получены. Форматов: "+formats+"\nЗагрузка файла и подтверждение авторизации сервером отдельно не проверялись.":"Проверка не пройдена.\n"+SearchDiagnostics.messageFor(reason,target),15);
+    resultText.setTextColor(ok?0xffeeeeee:0xffe17878);resultText.setPadding(0,dp(8),0,dp(8));result.addView(resultText);
+    Button log=styled("Сохранить журнал",R.drawable.ui_document);log.setOnClickListener(v->exportQueueJournal());result.addView(log);
+    Button again=styled("Выбрать файл для новой проверки",R.drawable.ui_refresh);again.setOnClickListener(v->chooseYouTubeSession(target));result.addView(again);
+   }finally{finishSearch(generation,reason);}});
+  },"vidlode-cookie-test").start();
+ }
  private void youtubeAccess(){
   String target=SearchDiagnostics.youtubeVideoUrl(url.getText().toString());
   LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(16),dp(8),dp(16),dp(8));
@@ -175,14 +225,17 @@ public class MainActivity extends Activity {
   Button check=styled("Проверить доступ к текущей ссылке",R.drawable.ui_search);check.setEnabled(!busy&&!target.isEmpty());panel.addView(check);
   if(target.isEmpty())panel.addView(text("Сначала вставьте ссылку на отдельное видео YouTube на вкладке «Добавить».",13));
   Button external=styled(target.isEmpty()?"Открыть YouTube":"Открыть текущее видео",R.drawable.ui_search);panel.addView(external);external.setOnClickListener(v->openYouTube(target));
+  TextView experiment=text("Испытание 1 — ручной импорт cookies (только метаданные)",15);experiment.setTextColor(0xff80b82d);experiment.setPadding(0,dp(16),0,dp(6));panel.addView(experiment);
+  Button cookieTest=styled("Выбрать файл cookies и проверить",R.drawable.ui_document);cookieTest.setEnabled(!busy&&!target.isEmpty());panel.addView(cookieTest);
   Button log=styled("Сохранить журнал",R.drawable.ui_document);panel.addView(log);log.setOnClickListener(v->exportQueueJournal());
   android.app.AlertDialog d=dialog().setTitle("Доступ к YouTube").setView(scroll).setPositiveButton("Закрыть",null).create();
   java.util.concurrent.atomic.AtomicBoolean stop=new java.util.concurrent.atomic.AtomicBoolean(false);d.setOnDismissListener(x->stop.set(true));d.show();
   check.setOnClickListener(v->{if(busy)return;d.dismiss();showAdd();lookup();});
-  test.setOnClickListener(v->{test.setEnabled(false);check.setEnabled(false);info.setText("Проверка запуска QuickJS и EJS…");new Thread(()->{
+  cookieTest.setOnClickListener(v->{if(busy)return;d.dismiss();chooseYouTubeSession(target);});
+  test.setOnClickListener(v->{test.setEnabled(false);check.setEnabled(false);cookieTest.setEnabled(false);info.setText("Проверка запуска QuickJS и EJS…");new Thread(()->{
    String summary;try{JSONObject report=SearchClient.diagnose(this,SearchGate.deadline(android.os.SystemClock.elapsedRealtime()),()->stop.get()||isDestroyed());summary=SearchDiagnostics.runtimeMessage(report.optString("runtime"));}
    catch(Exception e){summary="Проверка не завершена: "+SearchDiagnostics.message(searchReason(e));}
-   final String resultText=summary;runOnUiThread(()->{if(!stop.get()&&!isDestroyed()&&d.isShowing()){youtubeRuntimeResult=resultText;info.setText(resultText);test.setEnabled(true);check.setEnabled(!busy&&!target.isEmpty());}});
+   final String resultText=summary;runOnUiThread(()->{if(!stop.get()&&!isDestroyed()&&d.isShowing()){youtubeRuntimeResult=resultText;info.setText(resultText);test.setEnabled(true);check.setEnabled(!busy&&!target.isEmpty());cookieTest.setEnabled(!busy&&!target.isEmpty());}});
   },"vidlode-youtube-check").start();});
  }
  void lookup(){
@@ -503,7 +556,7 @@ public class MainActivity extends Activity {
  void checkStartupFolder(){if(DownloadService.active||QueueStore.blocked(this))return;String f=QueueStore.prefs(this).getString("folder","");if(!FolderAccess.available(this,f))QueueStore.block(this,f);}
  void checkFolderDialog(){if(!QueueStore.blocked(this)||folderPrompted||folderPicking||folderChecking||isFinishing()||isDestroyed()||DownloadService.active)return;folderPrompted=true;String old=QueueStore.blockedFolder(this);menu("Папка недоступна","Выбранная папка отсутствует или недоступна для записи.\n\n"+FolderAccess.label(old)+"\n\nВыберите новую папку. Настройки и незавершённые задания будут обновлены.",new String[]{"Выбрать новую папку","Повторить проверку","Отмена"},new int[]{R.drawable.ui_folder,R.drawable.ui_search,R.drawable.ui_close},new boolean[]{true,true,true},w->{if(w==0){folderPicking=true;android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE);i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION|android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION|android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);try{startActivityForResult(i,43);}catch(Exception e){folderPicking=false;Toast.makeText(this,"Не удалось открыть выбор папки",Toast.LENGTH_LONG).show();}}else if(w==1)validateFolder(old,true);});}
  void validateFolder(String value,boolean recovery){if(folderChecking)return;folderChecking=true;new Thread(()->{try{FolderAccess.verify(this,value);runOnUiThread(()->{folderChecking=false;try{if(recovery||QueueStore.blocked(this)){String old=QueueStore.blockedFolder(this);QueueStore.recover(this,old,value);}else if(!QueueStore.prefs(this).edit().putString("folder",value).commit())throw new IOException("Не удалось сохранить настройки");folderText.setText(folderLabel());folderPrompted=false;if(!QueueStore.paused(this)&&!DownloadService.active)startQueue();refreshManager();}catch(Exception e){Toast.makeText(this,"Не удалось сохранить папку",Toast.LENGTH_LONG).show();}});}catch(Exception e){runOnUiThread(()->{folderChecking=false;folderPrompted=false;Toast.makeText(this,"Нет доступа к папке",Toast.LENGTH_LONG).show();});}}).start();}
- @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(request==44){if(result==RESULT_OK&&data!=null&&data.getData()!=null){Uri target=data.getData();new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Нет доступа к файлу");QueueDiagnostics.export(this,out);runOnUiThread(()->Toast.makeText(this,"Журнал сохранён",Toast.LENGTH_SHORT).show());}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Не удалось сохранить журнал",Toast.LENGTH_LONG).show());}}).start();}return;}if(request!=42&&request!=43)return;folderPicking=false;if(result!=RESULT_OK||data==null||data.getData()==null)return;try{Uri u=data.getData();int flags=data.getFlags()&(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION|android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);if((flags&android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0)throw new IOException("Нет разрешения на запись");getContentResolver().takePersistableUriPermission(u,flags);validateFolder(u.toString(),request==43);}catch(Exception e){Toast.makeText(this,"Нет доступа к папке",Toast.LENGTH_LONG).show();}}
+ @Override protected void onActivityResult(int request,int result,android.content.Intent data){super.onActivityResult(request,result,data);if(request==PICK_YOUTUBE_SESSION){String target=pendingSessionUrl;pendingSessionUrl="";if(result==RESULT_OK&&data!=null&&data.getData()!=null&&!target.isEmpty())runYouTubeSession(data.getData(),target);return;}if(request==44){if(result==RESULT_OK&&data!=null&&data.getData()!=null){Uri target=data.getData();new Thread(()->{try(OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Нет доступа к файлу");QueueDiagnostics.export(this,out);runOnUiThread(()->Toast.makeText(this,"Журнал сохранён",Toast.LENGTH_SHORT).show());}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Не удалось сохранить журнал",Toast.LENGTH_LONG).show());}}).start();}return;}if(request!=42&&request!=43)return;folderPicking=false;if(result!=RESULT_OK||data==null||data.getData()==null)return;try{Uri u=data.getData();int flags=data.getFlags()&(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION|android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);if((flags&android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==0)throw new IOException("Нет разрешения на запись");getContentResolver().takePersistableUriPermission(u,flags);validateFolder(u.toString(),request==43);}catch(Exception e){Toast.makeText(this,"Нет доступа к папке",Toast.LENGTH_LONG).show();}}
  boolean shortcut(android.content.Intent intent){if(intent==null)return false;String a=intent.getAction();if(QueueWidget.OPEN.equals(a)){showQueue();}else if(QueueWidget.OPEN_LIBRARY.equals(a)){selectManager(true);}else if(QueueWidget.OPEN_ADD.equals(a)){showAdd();}else if(QueueWidget.OPEN_PASTE.equals(a)){showAdd();widgetPastePending=true;url.post(()->pasteFromWidget());}else if("ru.home.vidlode.ADD".equals(a)){showAdd();url.post(()->{if(!busy)paste.performClick();});}else if("ru.home.vidlode.STOP".equals(a)){DownloadService.requestPause(this);finish();}else if("ru.home.vidlode.RESUME".equals(a)){QueueStore.resumeAll(this);startQueue();if(!QueueStore.blocked(this))finish();}else return false;intent.setAction(null);return true;}
  void removeJob(QueueStore.Job job){
   if(QueueStore.index(this,job)<0)return;DownloadService.Worker w=DownloadService.worker(job.taskId);
