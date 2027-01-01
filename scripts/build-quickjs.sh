@@ -29,7 +29,16 @@ with YoutubeDL({'quiet': True, 'js_runtimes': {'quickjs': {'path': os.environ['Q
 assert str(yt_dlp_ejs.version) == '0.9.0'
 assert len(solver.core()) > 100 and len(solver.lib()) > 100
 with tempfile.NamedTemporaryFile(mode='w', suffix='.js') as script:
-    script.write(solver.lib() + '\n' + solver.core() + '\nconsole.log(typeof jsc.default);\n')
+    script.write(solver.lib() + '''
+function require(name) {
+    const result = (lib?.lib ?? lib)[name];
+    if (!result) throw new Error('Missing library');
+    return result;
+}
+if (typeof structuredClone !== 'function') {
+    function structuredClone(x) { return JSON.parse(JSON.stringify(x)); }
+}
+''' + solver.core() + '\nconsole.log(typeof jsc.default);\n')
     script.flush()
     proc = subprocess.run([os.environ['QJS'], '--script', script.name], capture_output=True, text=True, timeout=20)
     assert proc.returncode == 0 and proc.stdout.strip() == 'function' and not proc.stderr, (proc.returncode, proc.stderr)

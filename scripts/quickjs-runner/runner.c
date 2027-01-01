@@ -13,6 +13,8 @@
 #define MAX_SCRIPT (16u * 1024u * 1024u)
 #define MAX_MEMORY (160u * 1024u * 1024u)
 #define MAX_SECONDS 15
+#define MAX_OUTPUT (16u * 1024u * 1024u)
+static size_t output_bytes;
 
 static int interrupt(JSRuntime *rt, void *opaque) {
     (void)rt;
@@ -26,10 +28,17 @@ static JSValue log_values(JSContext *ctx, int argc, JSValueConst *argv, FILE *ou
         size_t length = 0;
         const char *s = JS_ToCStringLen(ctx, &length, argv[i]);
         if (!s) return JS_EXCEPTION;
+        if (length >= MAX_OUTPUT || output_bytes > MAX_OUTPUT - length - 1) {
+            JS_FreeCString(ctx, s);
+            return JS_ThrowRangeError(ctx, "script output limit exceeded");
+        }
+        output_bytes += length + 1;
         if (i) fputc(' ', out);
         fwrite(s, 1, length, out);
         JS_FreeCString(ctx, s);
     }
+    if (output_bytes >= MAX_OUTPUT) return JS_ThrowRangeError(ctx, "script output limit exceeded");
+    ++output_bytes;
     fputc('\n', out);
     fflush(out);
     return JS_UNDEFINED;
