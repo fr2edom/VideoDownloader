@@ -55,6 +55,8 @@ final class QueueDiagnostics {
             }
         }
         CrashDiagnostics.appendLastCrash(context, output);
+        output.write(("\n"+QueueWidget.diagnostics()+"\n").getBytes(StandardCharsets.UTF_8));
         return output.toByteArray();
     }
 }
+

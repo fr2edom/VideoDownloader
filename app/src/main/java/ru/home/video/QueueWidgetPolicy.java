@@ -2,7 +2,7 @@ package ru.home.video;
 
 /** The widget reads the real queue; no shadow state or toggle commands. */
 final class QueueWidgetPolicy {
-    static final long SAMPLE_MS=5000;
+    static final long SAMPLE_MS=5000, PROGRESS_SAMPLE_MS=10000;
     enum Action { PAUSE, RESUME, OPEN }
     int active, waiting, held, unknown;
     private double loaded, total;
@@ -57,7 +57,11 @@ final class QueueWidgetPolicy {
         return "Готово к запуску";
     }
     static boolean sampleDue(long last,long now,boolean interactive,int widgetCount){
-        return interactive&&widgetCount>0&&(last<0||now-last>=SAMPLE_MS);
+        return sampleDue(last,now,interactive,widgetCount,true);
+    }
+    static boolean sampleDue(long last,long now,boolean interactive,int widgetCount,boolean hasSpeed){
+        return interactive&&widgetCount>0&&(last<0||now-last>=(hasSpeed?SAMPLE_MS:PROGRESS_SAMPLE_MS));
     }
 }
+
 

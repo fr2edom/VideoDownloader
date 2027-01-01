@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent">
 <LinearLayout android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_gravity="top" android:orientation="vertical" android:gravity="center_vertical" android:padding="8dp" android:background="@drawable/widget_queue_background" android:contentDescription="Открыть медиатеку VidLode">
-<TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Медиатека" android:textColor="#F4F4F4" android:textStyle="bold" android:textSize="14sp" android:maxLines="2" android:includeFontPadding="false"/>
-<TextView android:id="@+id/widget_library_count" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Записей: —" android:textColor="#D0D0D0" android:textSize="12sp" android:maxLines="2" android:includeFontPadding="false"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+<ImageView android:id="@+id/widget_library_mark" android:layout_width="15dp" android:layout_height="15dp" android:layout_marginEnd="5dp" android:src="@drawable/ic_vidlode_notification" android:tint="#80B82D" android:contentDescription="@null"/>
+<TextView android:id="@+id/widget_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Медиатека" android:textColor="#F4F4F4" android:textStyle="bold" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"/>
+</LinearLayout>
+<TextView android:id="@+id/widget_library_count" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Записей: —" android:textColor="#D0D0D0" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"/>
 </LinearLayout>
 </FrameLayout>
+

@@ -68,6 +68,10 @@ public final class WidgetConfigActivity extends Activity {
             TextView note=BrandUi.text(this,"Если отключено, цвет кнопки соответствует выбранной теме.",12,BrandUi.MUTED,false);
             note.setPadding(0,dp(4),0,0);control.addView(note);
         }
+        if(kind.progress||kind.counts||kind==QueueWidget.Kind.SPEED||kind==QueueWidget.Kind.LIBRARY){
+            TextView fitNote=BrandUi.text(this,"При уменьшении виджета дополнительные показатели скрываются. Увеличьте размер, чтобы вернуть их.",12,BrandUi.MUTED,false);
+            fitNote.setPadding(dp(4),0,dp(4),dp(10));body.addView(fitNote);
+        }
         Button reset=BrandUi.button(this,"По умолчанию",R.drawable.ui_refresh,false);body.addView(reset);
         reset.setOnClickListener(v->applyToForm(WidgetStyle.defaults()));
         BrandUi.divider(this,root);
@@ -135,5 +139,6 @@ public final class WidgetConfigActivity extends Activity {
         if(theme!=null)out.putString("draft",draft().key());
     }
 }
+
 
 

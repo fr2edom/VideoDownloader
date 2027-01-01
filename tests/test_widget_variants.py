@@ -85,7 +85,7 @@ class WidgetVariantsTests(unittest.TestCase):
         self.assertIn("getAppWidgetIds(new ComponentName(c,kind.receiver))", self.source)
         self.assertIn("lastKeys.keySet().retainAll(live)", self.source)
         self.assertIn("if(target.kind.speed||target.kind.progress)count++", self.source)
-        self.assertIn("if(!force&&key.equals(lastKeys.get(id)))continue;", self.source)
+        self.assertIn("if(!force&&key.equals(lastKeys.get(id))){unchanged.incrementAndGet();continue;}", self.source)
 
     def test_disabling_one_component_rechecks_other_types(self):
         disabled = self.source.split("public void onDisabled(Context c)", 1)[1].split("@Override", 1)[0]
@@ -99,5 +99,6 @@ class WidgetVariantsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 
 

@@ -21,7 +21,7 @@ class HomeWidgetTests(unittest.TestCase):
         manifest=ET.parse(MAIN/'AndroidManifest.xml').getroot()
         for cls,kind,cols,ids in (
                 ('Add','add',4,{'widget_root','widget_manual','widget_paste'}),
-                ('Library','library',2,{'widget_root','widget_title','widget_library_count'})):
+                ('Library','library',2,{'widget_root','widget_title','widget_library_count','widget_library_mark'})):
             r=next(r for r in manifest.findall('application/receiver') if r.get(A+'name')=='ru.home.video.QueueWidget$'+cls)
             self.assertEqual(r.get(A+'exported'),'false')
             self.assertEqual(r.find('meta-data').get(A+'resource'),'@xml/widget_home_'+kind+'_info')
@@ -65,7 +65,7 @@ class HomeWidgetTests(unittest.TestCase):
     def test_no_queue_snapshot_for_home_only(self):
         render=self.queue.split('private static void render(Context',1)[1]
         self.assertIn('if(!t.kind.home())queueTargets.add(t)',render)
-        self.assertLess(render.index('if(installed.length==0)'),render.index('new State(c)'))
+        self.assertLess(render.index('if(installed.length==0)'),render.index('new State(c,metrics)'))
         self.assertNotIn('DownloadService',self.home)
 
     def test_media_count_event_and_no_file_scan(self):
@@ -81,10 +81,11 @@ class HomeWidgetTests(unittest.TestCase):
     def test_independent_appearance_and_no_queue_controls(self):
         self.assertIn('WidgetAppearance.read(c,t.id)',self.home)
         self.assertIn('style.actionBackground()',self.home)
-        self.assertIn('style.counts?View.VISIBLE:View.GONE',self.home)
+        self.assertIn('showCount?View.VISIBLE:View.GONE',self.home)
         self.assertIn('if(!kind.home()&&kind!=QueueWidget.Kind.CONTROLS)',self.config)
         self.assertIn('if(kind==QueueWidget.Kind.LIBRARY)',self.config)
         self.assertIn('if(kind.action||kind==QueueWidget.Kind.ADD)',self.config)
         self.assertIn('target.id==id&&target.kind.action',self.queue)
 
 if __name__=='__main__':unittest.main()
+
