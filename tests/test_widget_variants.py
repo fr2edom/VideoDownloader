@@ -68,7 +68,7 @@ class WidgetVariantsTests(unittest.TestCase):
                     for field in fields:
                         self.assertEqual(field in ids, flag, field)
                 card = next(x for x in layout.iter() if x.get(A + "id") == "@+id/widget_root")
-                self.assertEqual(card.get(A + "layout_height"), "wrap_content")
+                self.assertEqual(card.get(A + "layout_height"), "match_parent")
 
     def test_only_action_widgets_have_control(self):
         self.assertEqual({name for name, (_, _, _, _, flags) in VARIANTS.items() if flags[-1]},
@@ -78,7 +78,8 @@ class WidgetVariantsTests(unittest.TestCase):
         for name in ("widget_queue", "widget_queue_controls"):
             layout = ET.parse(RES / "layout" / (name + ".xml")).getroot()
             action = next(x for x in layout.iter() if x.get(A + "id") == "@+id/widget_action")
-            self.assertGreaterEqual(int(action.get(A + "layout_height")[:-2]), 48)
+            self.assertEqual(action.get(A+"layout_height"),"match_parent")
+            self.assertGreaterEqual(int(action.get(A+"minHeight")[:-2]),48)
 
     def test_all_types_discovered_and_cache_pruned(self):
         self.assertIn("for(Kind kind:Kind.values())", self.source)

@@ -366,10 +366,12 @@ public class QueueWidget extends AppWidgetProvider {
             boolean showCounts=kind.counts&&appearance.counts&&layout.counts;
             boolean showGraph=appearance.graph&&layout.graph&&speedHistory.size()>=2;
             String progressText=layout.compact&&percent<0&&state!=null&&state.model.count()>0?"Нет размера":shownProgress;
+            // Queue cards already show the status; give the freed row to useful metrics.
+            boolean showProgressText=!kind.status||!progressText.equals(status);
             String controlText=layout.compact?(action==QueueWidgetPolicy.Action.PAUSE?"Пауза":action==QueueWidgetPolicy.Action.RESUME?"Продолжить":"Очередь"):button;
             String key=kind.name()+"|"+appearance.key()+"|"+(kind==Kind.CONTROLS?"":tone)+"|"+layout.key()
                 +"|"+(kind.status?status:"")+"|"+(showCounts?shownCounts:"")
-                +"|"+(kind.speed?speed:"")+"|"+(kind.progress?progressText:"")
+                +"|"+(kind.speed?speed:"")+"|"+(kind.progress&&showProgressText?progressText:"")
                 +"|"+(showVolume?volume:"")+"|"+(showEta?eta:"")+"|"+(showGraph?graphKey:"")+"|"+(kind.action?action:"");
             if(!force&&key.equals(lastKeys.get(id))){unchanged.incrementAndGet();continue;}
             try{
@@ -380,6 +382,7 @@ public class QueueWidget extends AppWidgetProvider {
                     v.setTextColor(R.id.widget_title,appearance.primary());
                     v.setViewVisibility(R.id.widget_title,layout.title?View.VISIBLE:View.GONE);
                     v.setViewVisibility(R.id.widget_mark,layout.title?View.VISIBLE:View.GONE);
+                    if(kind!=Kind.PROGRESS)v.setViewVisibility(R.id.widget_header,layout.title?View.VISIBLE:View.GONE);
                 }
                 if(kind.status){
                     v.setTextViewText(R.id.widget_status,status);
@@ -392,12 +395,12 @@ public class QueueWidget extends AppWidgetProvider {
                 }
                 if(kind.speed){
                     v.setTextViewText(R.id.widget_speed,speed);
-                    v.setTextViewTextSize(R.id.widget_speed,android.util.TypedValue.COMPLEX_UNIT_SP,layout.compact?16:18);
                     v.setTextColor(R.id.widget_speed,kind==Kind.SPEED?accent:appearance.primary());
                     v.setContentDescription(R.id.widget_speed,"Суммарная скорость: "+speed);
                 }
                 if(kind.progress){
                     v.setTextViewText(R.id.widget_progress_text,progressText);
+                    v.setViewVisibility(R.id.widget_progress_text,showProgressText?View.VISIBLE:View.GONE);
                     v.setTextColor(R.id.widget_progress_text,kind==Kind.PROGRESS?accent:appearance.primary());
                     v.setContentDescription(R.id.widget_progress_text,percent<0?shownProgress:"Прогресс: приблизительно "+percent+"%");
                     v.setProgressBar(R.id.widget_progress,100,Math.max(0,percent),false);
@@ -408,6 +411,7 @@ public class QueueWidget extends AppWidgetProvider {
                     v.setTextViewText(R.id.widget_eta,kind==Kind.PROGRESS?eta:"Осталось: "+eta);
                     v.setTextColor(R.id.widget_eta,appearance.secondary());
                     v.setViewVisibility(R.id.widget_eta,showEta?View.VISIBLE:View.GONE);
+                    if(kind==Kind.PROGRESS)v.setViewVisibility(R.id.widget_details,showVolume||showEta?View.VISIBLE:View.GONE);
                 }
                 if(kind==Kind.SPEED){
                     v.setViewVisibility(R.id.widget_graph,showGraph?View.VISIBLE:View.GONE);
