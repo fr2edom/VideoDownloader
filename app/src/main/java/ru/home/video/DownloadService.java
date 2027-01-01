@@ -33,6 +33,30 @@ public class DownloadService extends Service {
  private String session="",stopCause="system_destroy",waitingReason="";
  private ConnectivityManager connectivity;
  private boolean networkRegistered=false,foregroundReady=false;
+ private boolean batteryRegistered=false,powered=false,wifiConfirmed=false;
+ private final BroadcastReceiver batteryReceiver=new BroadcastReceiver(){
+  @Override public void onReceive(Context c,Intent intent){
+   boolean next=intent.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
+   if(next!=powered){powered=next;if(foregroundReady&&!stopping)pump();}
+  }
+ };
+ static final String WIFI_ONLY="automationWifiOnly",POWER_ONLY="automationPowerOnly";
+ private boolean wifiAvailable(){
+  try{
+   if(connectivity==null||!wifiConfirmed)return false;
+   Network n=connectivity.getActiveNetwork();
+   NetworkCapabilities caps=n==null?null:connectivity.getNetworkCapabilities(n);
+   return Objects.equals(n,lastNetwork)&&wifiTransport(caps);
+  }catch(RuntimeException e){return false;}
+ }
+ private static boolean wifiTransport(NetworkCapabilities caps){
+  return caps!=null&&AutomationPolicy.wifiAllowed(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
+ }
+ private String automationWait(){
+  android.content.SharedPreferences prefs=QueueStore.prefs(this);
+  boolean wifiOnly=prefs.getBoolean(WIFI_ONLY,false),powerOnly=prefs.getBoolean(POWER_ONLY,false);
+  return AutomationPolicy.waiting(wifiOnly,powerOnly,!wifiOnly||wifiAvailable(),!powerOnly||powered);
+ }
  private volatile boolean networkReady=true;
  private Network lastNetwork;
  private final Runnable retryWake=()->pump();
@@ -41,15 +65,16 @@ public class DownloadService extends Service {
    if(stopping||!foregroundReady)return;
    // Android delivers capabilities after availability. Retain the previous
    // readiness until they arrive; don't tear down a working transfer on handover.
-   if(!Objects.equals(lastNetwork,n))logState(DownloadService.this,"default network changed session="+session);
+   if(!Objects.equals(lastNetwork,n)){wifiConfirmed=false;logState(DownloadService.this,"default network changed session="+session);}
    lastNetwork=n;
+   if(QueueStore.prefs(DownloadService.this).getBoolean(WIFI_ONLY,false))pump();
   }
   @Override public void onLost(Network n){
    if(stopping||!foregroundReady||!Objects.equals(n,lastNetwork))return;
-   lastNetwork=null;setNetworkReady(false);
+   lastNetwork=null;wifiConfirmed=false;setNetworkReady(false);
   }
   @Override public void onCapabilitiesChanged(Network n,NetworkCapabilities c){
-   if(!stopping&&foregroundReady&&Objects.equals(n,lastNetwork))setNetworkReady(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+   if(!stopping&&foregroundReady&&Objects.equals(n,lastNetwork)){wifiConfirmed=wifiTransport(c);setNetworkReady(c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));}
   }
  };
 
@@ -73,14 +98,14 @@ public class DownloadService extends Service {
   }
   synchronized boolean cancel(String reason){
    if(publishing||cancelled||finishing)return false;
-   stopReason=reason;detail=SLOT_REDUCTION.equals(reason)?"Переход в ожидание…":"Приостановка…";cancelled=true;return true;
+   stopReason=reason;detail=SLOT_REDUCTION.equals(reason)||AutomationPolicy.STOP.equals(reason)?"Переход в ожидание…":"Приостановка…";cancelled=true;return true;
   }
   synchronized boolean cancelForRecovery(String kind){
    if(publishing||cancelled||finishing)return false;
    recoveryKind=kind;stopReason=kind;detail="Остановка перед восстановлением";cancelled=true;return true;
   }
   boolean slotReduction(){return cancelled&&SLOT_REDUCTION.equals(stopReason);}
-  boolean canPause(){return !publishing&&(!cancelled&&!finishing||cancelled&&(slotReduction()||!recoveryKind.isEmpty()));}
+  boolean canPause(){return !publishing&&(!cancelled&&!finishing||cancelled&&(slotReduction()||AutomationPolicy.STOP.equals(stopReason)||!recoveryKind.isEmpty()));}
   synchronized void beginPublishing() throws IOException {
    if(cancelled)throw new IOException("Загрузка отменена");
    publishing=true;beat("publish");detail="Сохранение файла";
@@ -103,7 +128,7 @@ public class DownloadService extends Service {
  static boolean engaged(){return active||waitingRecovery();}
  static String queuedState(QueueStore.Job j,boolean paused){
   if(j.held||paused)return "Приостановлено";
-  if("Ожидание сети".equals(waitingReason()))return "Ожидание сети";
+  if("Ожидание сети".equals(waitingReason())||AutomationPolicy.isWait(waitingReason()))return waitingReason();
   if(RecoveryPolicy.remaining(j.retryAt,System.currentTimeMillis())>0)return "Повторная попытка "+j.recoveryAttempts+" запланирована";
   return "Ожидает";
  }
@@ -206,6 +231,13 @@ public class DownloadService extends Service {
    try{if(connectivity!=null){connectivity.registerDefaultNetworkCallback(networkCallback,monitor);networkRegistered=true;readNetwork();}}
    catch(RuntimeException e){networkReady=true;logState(this,"network monitor unavailable");}
   }
+  if(!batteryRegistered){
+   try{
+    IntentFilter filter=new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+    Intent battery=Build.VERSION.SDK_INT>=33?registerReceiver(batteryReceiver,filter,Context.RECEIVER_NOT_EXPORTED):registerReceiver(batteryReceiver,filter);
+    batteryRegistered=true;powered=battery!=null&&battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
+   }catch(RuntimeException e){powered=false;logState(this,"battery monitor unavailable");}
+  }
   pump();return START_NOT_STICKY;
  }
  private void readNetwork(){
@@ -213,11 +245,12 @@ public class DownloadService extends Service {
   try{
    Network n=connectivity.getActiveNetwork();
    NetworkCapabilities caps=n==null?null:connectivity.getNetworkCapabilities(n);
+   wifiConfirmed=wifiTransport(caps);
    boolean ready=caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
    if(ready!=networkReady||!Objects.equals(n,lastNetwork)){
     networkReady=ready;lastNetwork=n;logState(this,"network "+(ready?"available":"unavailable")+" session="+session);
    }
-  }catch(RuntimeException e){networkReady=true;}
+  }catch(RuntimeException e){networkReady=true;wifiConfirmed=false;}
  }
  private void setNetworkReady(boolean ready){
   if(networkReady!=ready){
@@ -247,6 +280,7 @@ public class DownloadService extends Service {
  @Override public void onTimeout(int startId,int fgsType){requestPause(this);stopCause="foreground_timeout";logState(this,"foreground service timeout");stopping=true;stopSelf();}
  @Override public void onDestroy(){
   stopping=true;monitor.removeCallbacks(watchdog);monitor.removeCallbacks(retryWake);
+  if(batteryRegistered){try{unregisterReceiver(batteryReceiver);}catch(RuntimeException ignored){}batteryRegistered=false;}
   if(networkRegistered){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkRegistered=false;}
   for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("service_destroy");
   if(instance==this){instance=null;launchPending=false;refreshActive();}
@@ -304,12 +338,17 @@ public class DownloadService extends Service {
   try{
    String connection=connectionType();for(Worker w:workers.snapshot())w.stats.parameters(System.currentTimeMillis(),globalRateKiB,w.rateKiB,null,connection);
    monitor.removeCallbacks(retryWake);
+   String automation=automationWait();
+   if(!automation.isEmpty())for(Worker w:workers.snapshot())if(w.owner==this&&w.cancel(AutomationPolicy.STOP))logWorker(w,"automation pause");
    if(!networkReady)for(Worker w:workers.snapshot())if(w.owner==this&&RecoveryPolicy.networkPhase(w.phase)&&w.cancelForRecovery("network"))logWorker(w,"network pause");
    applySlotLimit(slots(this));
    boolean allow=searches==0&&!QueueStore.paused(this)&&!QueueStore.blocked(this);
-   if(allow&&networkReady){
+   if(AutomationPolicy.canAdmit(allow,networkReady,automation)){
     Set<String> excluded=workers.ids();
     while(workers.size()<slots(this)){
+     // Recheck the active transport before admitting each new worker.
+     automation=automationWait();
+     if(!AutomationPolicy.canAdmit(allow,networkReady,automation))break;
      if(!ParallelPolicy.canStart(slots(this),workers.size(),memoryLow())){logState(this,"admission deferred: low memory");break;}
      QueueStore.Job j=QueueStore.next(this,excluded);if(j==null)break;
      excluded.add(j.taskId);
@@ -327,7 +366,8 @@ public class DownloadService extends Service {
    }
    Set<String> excluded=workers.ids();long delay=Long.MAX_VALUE;String reason="";
    if(allow&&QueueStore.hasRunnable(this,excluded)){
-    if(!networkReady)reason="Ожидание сети";
+    if(!automation.isEmpty())reason=automation;
+    else if(!networkReady)reason="Ожидание сети";
     else if(workers.size()<slots(this)){
      delay=QueueStore.nextRetryDelay(this,excluded,System.currentTimeMillis());
      if(workers.size()==0){
@@ -336,7 +376,10 @@ public class DownloadService extends Service {
      }
     }
    }
-   if(!networkReady&&workers.size()>0&&allow)reason="Ожидание сети";
+   if(workers.size()>0&&allow){
+    if(!automation.isEmpty())reason=automation;
+    else if(!networkReady)reason="Ожидание сети";
+   }
    waitState(reason);updatePower();
    if(delay!=Long.MAX_VALUE)monitor.postDelayed(retryWake,Math.max(1,delay));
    if(workers.size()==0&&reason.isEmpty()&&(searches==0||!resumeAfterSearch))stopIdle();
@@ -603,6 +646,7 @@ public class DownloadService extends Service {
     }
    }
    if(w.slotReduction()&&!success&&w.failure.isEmpty()&&w.recoveryKind.isEmpty())logWorker(w,"slot reduction returned to queue");
+   if(AutomationPolicy.STOP.equals(w.stopReason)&&!success)logWorker(w,"automation returned to queue");
    if(folderFailure){QueueStore.block(this,w.job.folder);logWorker(w,"folder blocked");}
    logWorker(w,"worker end success="+success);
   }catch(Exception e){errorLog=android.util.Log.getStackTraceString(e);QueueStore.pause(this);resumeAfterSearch=false;}
