@@ -347,6 +347,7 @@ public class DownloadService extends Service {
  public final class Callback {
   private final Worker w;private long lastCheckpoint;private boolean paired;
   Callback(Worker w){this.w=w;}
+  public String javascriptRuntime(){return new File(getApplicationInfo().nativeLibraryDir,"libvidlode_qjs.so").getAbsolutePath();}
   private void checkpoint(boolean force){long now=SystemClock.elapsedRealtime();if(force||now-lastCheckpoint>=5000){lastCheckpoint=now;MetricsStore.save(DownloadService.this,w.job.taskId,w.stats,now,false);}}
   public void configure(boolean paired,long video,long audio){this.paired=paired;w.stats.configure(paired,video,audio);checkpoint(true);}
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
@@ -613,3 +614,4 @@ public class DownloadService extends Service {
  }
  @Override public IBinder onBind(Intent intent){return null;}
 }
+

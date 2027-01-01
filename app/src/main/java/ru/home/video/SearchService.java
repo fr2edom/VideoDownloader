@@ -14,10 +14,11 @@ public final class SearchService extends Service {
  private Callback callback;
 
  public static final class Callback {
-  private final Messenger reply;private final int id;
+  private final Messenger reply;private final int id;private final String jsRuntime;
   private volatile boolean cancelled;
   private volatile String reason="unknown";
-  Callback(Messenger reply,int id){this.reply=reply;this.id=id;}
+  Callback(Messenger reply,int id,String jsRuntime){this.reply=reply;this.id=id;this.jsRuntime=jsRuntime;}
+  public String javascriptRuntime(){return jsRuntime;}
   public boolean cancelled(){return cancelled;}
   public void retry(){}
   public void attempt(int n){send(reply,ATTEMPT,id,Integer.toString(n),null);}
@@ -48,7 +49,7 @@ public final class SearchService extends Service {
   String rejected=SearchDiagnostics.preflight(url);
   if(!rejected.isEmpty()){send(reply,ERROR,id,null,rejected);return true;}
   final int probe=msg.getData().getInt("probe",6);
-  active=id;Callback cb=new Callback(reply,id);callback=cb;
+  active=id;Callback cb=new Callback(reply,id,new java.io.File(getApplicationInfo().nativeLibraryDir,"libvidlode_qjs.so").getAbsolutePath());callback=cb;
   send(reply,STARTED,id,Integer.toString(android.os.Process.myPid()),null);
   new Thread(()->{
    String data=null,reason="unknown";
@@ -68,3 +69,4 @@ public final class SearchService extends Service {
   super.onDestroy();
  }
 }
+

@@ -21,16 +21,18 @@ android {
     }
 
     buildFeatures { buildConfig = true }
+    packaging { jniLibs { useLegacyPackaging = true } }
  namespace 'ru.home.video'
  compileSdk 35
- defaultConfig { applicationId 'ru.home.vidlode'; minSdk 29; targetSdk 35; versionCode 60; versionName '1.3.0-alpha01'; ndk { abiFilters 'arm64-v8a' } }
+ defaultConfig { applicationId 'ru.home.vidlode'; minSdk 29; targetSdk 35; versionCode 61; versionName '1.3.0-alpha01-fix1'; ndk { abiFilters 'arm64-v8a' } }
 }
-chaquopy { defaultConfig { version = '3.12'; pip { install 'yt-dlp==2026.12.12' } } }
+chaquopy { defaultConfig { version = '3.12'; pip { install 'yt-dlp==2026.12.12'; install 'yt-dlp-ejs==0.9.0' } } }
 
 dependencies {
     implementation 'androidx.media3:media3-transformer:1.6.1'
     implementation 'androidx.media3:media3-effect:1.6.1'
 }
+
 
 
 

@@ -11,7 +11,9 @@ final class SearchDiagnostics {
    case "unsupported":case "no_formats":case "incompatible_formats":case "collection":
    case "dns":case "timeout":case "transient":case "permanent":case "cancelled":case "invalid":
    case "extractor_metadata":case "extractor_error":case "protected":case "worker_exit":
-   case "queue_busy":case "no_full_video":return value;
+   case "queue_busy":case "no_full_video":
+   case "js_runtime_missing":case "js_ejs_missing":case "js_runtime_error":
+   case "auth_required":case "video_unavailable":case "geo_restricted":return value;
    default:return "unknown";
   }
  }
@@ -140,6 +142,12 @@ final class SearchDiagnostics {
    case "transient":return "Временная ошибка соединения. Повторите поиск позже.";
    case "permanent":return "Источник недоступен или получена постоянная ошибка. Проверьте ссылку и журнал.";
    case "extractor_metadata":return "Источник не вернул необходимые метаданные видео. Повторите позже или выберите другое видео.";
+   case "js_runtime_missing":return "JavaScript-движок YouTube недоступен. Сохраните журнал очереди.";
+   case "js_ejs_missing":return "Не удалось загрузить локальный модуль обработки YouTube (EJS). Сохраните журнал.";
+   case "js_runtime_error":return "JavaScript-обработка YouTube завершилась ошибкой. Сохраните журнал.";
+   case "auth_required":return "YouTube требует вход или подтверждение доступа. Загрузка недоступна.";
+   case "video_unavailable":return "Видео недоступно, удалено или является приватным.";
+   case "geo_restricted":return "Источник сообщил о региональном ограничении доступа.";
    case "extractor_error":return "Обработчик источника не смог извлечь видео. Проверьте ссылку.";
    case "worker_exit":return "Процесс поиска завершился. Можно повторить поиск без перезапуска приложения.";
    case "queue_busy":return "Текущая загрузка не успела остановиться. Поиск отменён; попробуйте позже.";
@@ -149,4 +157,5 @@ final class SearchDiagnostics {
   }
  }
 }
+
 

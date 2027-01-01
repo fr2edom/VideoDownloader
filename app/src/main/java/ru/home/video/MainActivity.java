@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
   d.show();d.getButton(-1).setOnClickListener(v->{try{HistoryStore.createAndSelectCategory(this,input.getText().toString());refreshAddCategory();changed.run();d.dismiss();}catch(RuntimeException e){input.setError(e.getMessage()==null?"Не удалось создать категорию":e.getMessage());}});
  }
  void logSearchError(String u,String reason,boolean batch,long elapsedMs,int position){
-  QueueDiagnostics.log(this,"search failed source="+SearchDiagnostics.sourceUrl(u)+" route="+SearchDiagnostics.routeUrl(u)+" reason="+SearchDiagnostics.kind(reason)+" batch="+batch+" elapsedMs="+Math.max(0,elapsedMs)+(batch?" index="+position:""));
+  QueueDiagnostics.log(this,"search failed source="+SearchDiagnostics.sourceUrl(u)+" route="+SearchDiagnostics.routeUrl(u)+" reason="+SearchDiagnostics.kind(reason)+("youtube".equals(SearchDiagnostics.sourceUrl(u))?" jsRuntime="+(new java.io.File(getApplicationInfo().nativeLibraryDir,"libvidlode_qjs.so").canExecute()?"present":"missing"):"")+" batch="+batch+" elapsedMs="+Math.max(0,elapsedMs)+(batch?" index="+position:""));
  }
  private void searchError(String reason,boolean retry){
   emptyResult();result.removeAllViews();status.setTextColor(0xffe17878);status.setText("Не удалось найти видео\n"+SearchDiagnostics.message(reason));result.addView(status);
@@ -466,6 +466,7 @@ public class MainActivity extends Activity {
  void deleteTree(File f){File[] children=f.listFiles();if(children!=null)for(File c:children)deleteTree(c);f.delete();}
  void error(Exception e){runOnUiThread(()->{setBusy(false);lastError=android.util.Log.getStackTraceString(e);progress.setProgress(0);details.setText("");String m=e.getMessage();String low=lastError.toLowerCase(java.util.Locale.ROOT);String friendly=low.contains("only available to followers")?"Видео доступно только подписчикам":low.contains("incompleteread")?"Сервер передал неполный ответ. Повторите поиск позже.":low.contains("unsupported url")?(low.contains("ok.ru/clip/")?"Не удалось обработать ссылку OK Клипа":"Ссылка пока не поддерживается"):(low.contains("no address associated")||low.contains("name resolution"))?"Ошибка DNS. Повторите скачивание той же ссылки и качества.":low.contains("timed out")?"Превышено время ожидания ответа":low.contains("загрузка отменена")?"Загрузка отменена":(m==null?e.toString():m.substring(Math.max(0,m.length()-350)));status.setText(friendly+"\nСообщить об ошибке можно в настройках.");});}
 }
+
 
 
 

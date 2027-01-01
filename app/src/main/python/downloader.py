@@ -13,6 +13,7 @@ from media_policy import native_selection, parse_selection, codec, webm_pair_com
 from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
 from source_policy import preflight as source_preflight
+from youtube_policy import is_youtube, canonical_url, runtime_options, YouTubeDiagnostics
 
 def validate(url):
     reason = source_preflight(url)
@@ -23,6 +24,8 @@ def validate(url):
 
 def normalize(url):
     validate(url)
+    if is_youtube(url):
+        return canonical_url(url)
     p = urlparse(url)
     if p.hostname == "vk.ru":
         p = p._replace(netloc="vk.com")
@@ -64,7 +67,7 @@ def notify_retry(callback):
         callback.retry()
 
 
-def options(callback=None, rate_limit=0, retry_limit=10):
+def options(callback=None, rate_limit=0, retry_limit=10, url=None, diagnostics=None):
     def retry_delay(n):
         delay = min(30, 2 ** min(n, 5))
         if callback is None:
@@ -80,6 +83,10 @@ def options(callback=None, rate_limit=0, retry_limit=10):
             'retry_sleep_functions': {'http': retry_delay, 'fragment': retry_delay}}
     if rate_limit:
         opts['ratelimit'] = rate_limit
+    if is_youtube(url):
+        opts.update(runtime_options(callback))
+        if diagnostics is not None:
+            opts['logger'] = diagnostics
     return opts
 
 class SearchYoutubeDL(yt_dlp.YoutubeDL):
@@ -94,7 +101,7 @@ def extract_one(url, callback=None, budget=None):
         while True:
             budget.begin()
             try:
-                opts = options(callback, retry_limit=0)
+                opts = options(callback, retry_limit=0, url=url, diagnostics=getattr(budget, 'youtube_diagnostics', None))
                 opts.update(socket_timeout=budget.timeout(), playlistend=1, extractor_retries=0)
                 with SearchYoutubeDL(opts) as y:
                     result = y.extract_info(url, download=False)
@@ -111,7 +118,7 @@ def extract_one(url, callback=None, budget=None):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
         try:
-            with yt_dlp.YoutubeDL(options(callback)) as y:
+            with yt_dlp.YoutubeDL(options(callback, url=url)) as y:
                 result = y.extract_info(url, download=False)
         except Exception as e:
             check_cancelled(callback)
@@ -320,9 +327,10 @@ def selected_size(info, fmt):
     return selected_size_info(info, fmt)[0]
 
 
-def _inspect(url, callback=None, size_probe_limit=6):
+def _inspect(url, callback=None, size_probe_limit=6, diagnostics=None):
     url = normalize(url)
     budget = SearchBudget(callback)
+    budget.youtube_diagnostics = diagnostics
     info = extract(url, callback, budget)
     budget.check()
     reject_collection(info)
@@ -398,7 +406,7 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
                 raise RuntimeError('Загрузка отменена')
             try:
                 callback.beginStream(stage)
-                opts = {**options(callback,rate_limit,retry_limit),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}
+                opts = {**options(callback,rate_limit,retry_limit,url=url),'format':fid,'outtmpl':os.path.join(directory,template),'restrictfilenames':False,'progress_hooks':[hook]}
                 if live_rate:
                     # Native HTTP/HLS/DASH use the per-block hook. Keep a bounded
                     # block size and one fragment worker; retain the initial
@@ -474,12 +482,14 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     return finish(out)
 
 def inspect(url, callback=None, size_probe_limit=6):
+    diagnostics = YouTubeDiagnostics(callback) if is_youtube(url) else None
     try:
-        return _inspect(url, callback, size_probe_limit)
+        return _inspect(url, callback, size_probe_limit, diagnostics)
     except Exception as e:
         failure = getattr(callback, 'searchFailure', None)
         if failure is not None:
-            failure(search_failure(e))
+            base = search_failure(e)
+            failure(diagnostics.resolve(e, base) if diagnostics is not None else base)
         raise RuntimeError(diagnostic()) from e
 
 def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
@@ -491,4 +501,5 @@ def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_r
         if failure is not None:
             failure(classify(e))
         raise RuntimeError(diagnostic()) from e
+
 

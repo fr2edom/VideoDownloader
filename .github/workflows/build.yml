@@ -26,7 +26,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Install pinned downloader for offline regression tests
-        run: python -m pip install 'yt-dlp==2026.12.12'
+        run: python -m pip install 'yt-dlp==2026.12.12' 'yt-dlp-ejs==0.9.0'
       - name: Run downloader regression tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Run queue priority policy tests
@@ -61,6 +61,8 @@ jobs:
         run: |
           sdkmanager 'ndk;28.2.13676358'
           bash scripts/build-mp3.sh
+      - name: Build pinned restricted QuickJS-NG runtime
+        run: bash scripts/build-quickjs.sh
       - name: Restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -83,12 +85,13 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='60'" release/APK-INFO.txt
-          grep -F "versionName='1.3.0-alpha01'" release/APK-INFO.txt
+          grep -F "versionCode='61'" release/APK-INFO.txt
+          grep -F "versionName='1.3.0-alpha01-fix1'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libmp3lame.so'
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libvidlode_mp3.so'
+          unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libvidlode_qjs.so'
           mkdir -p release/encoding-source
           cp release-source/* release/encoding-source/
           cd release
@@ -98,9 +101,10 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.3.0-alpha01
+          name: VidLode-1.3.0-alpha01-fix1
           path: release/
           if-no-files-found: error
+
 
 
 

@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.16)
+project(vidlode_qjs C)
+if(NOT DEFINED QJS_SOURCE)
+  message(FATAL_ERROR "QJS_SOURCE is required")
+endif()
+# Link only the JavaScript engine, NOT the CLI standard-library/OS modules.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(QJS_BUILD_LIBC OFF CACHE BOOL "" FORCE)
+add_subdirectory("${QJS_SOURCE}" quickjs EXCLUDE_FROM_ALL)
+add_executable(vidlode_qjs runner.c)
+target_link_libraries(vidlode_qjs PRIVATE qjs)

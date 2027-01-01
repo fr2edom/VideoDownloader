@@ -24,6 +24,11 @@ public final class SourcePolicyTest {
   eq("legacy label","VK Видео",SearchDiagnostics.sourceName("vkvideo.ru"));
   eq("shorts route","shorts",SearchDiagnostics.routeUrl("https://youtube.com/shorts/AbCdEf123_-"));
   eq("short link route","share",SearchDiagnostics.routeUrl("https://youtu.be/AbCdEf123_-"));
+  for(String kind:new String[]{"js_runtime_missing","js_ejs_missing","js_runtime_error","auth_required","video_unavailable","geo_restricted"}){
+   eq("bounded reason",kind,SearchDiagnostics.kind(kind));
+   eq("specific localized message",false,SearchDiagnostics.message(kind).equals(SearchDiagnostics.message("extractor_error")));
+  }
   System.out.println("Source policy: "+passed+" checks passed");
  }
 }
+

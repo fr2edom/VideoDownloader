@@ -28,7 +28,7 @@ class SourcePolicyTests(unittest.TestCase):
         from downloader import normalize, validate
         from search_policy import SearchRejected
         public = 'https://youtu.be/AbCdEf123_-?si=example'
-        self.assertEqual(normalize(public), public)
+        self.assertEqual(normalize(public), "https://www.youtube.com/watch?v=AbCdEf123_-")
         for url, reason in [('https://youtube.com/playlist?list=PLexample', 'collection'),
                             ('https://vimeo.com/example', 'unsupported')]:
             with self.assertRaises(SearchRejected) as caught:
@@ -46,3 +46,4 @@ class SourcePolicyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
