@@ -69,3 +69,11 @@ def preflight(url):
             return 'collection'
         return 'unsupported'
     return ''
+
+
+def operation_preflight(url):
+    """Recognize deferred sources without contacting the network."""
+    reason = preflight(url)
+    if reason != 'invalid' and source(urlsplit(url).hostname) == 'youtube':
+        return 'source_deferred'
+    return reason

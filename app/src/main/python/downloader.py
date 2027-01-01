@@ -12,7 +12,7 @@ from size_policy import stream_size_info, combined_size, enrich_direct_sizes, po
 from media_policy import native_selection, parse_selection, codec, webm_pair_compatible, hls_selection, hls_vod
 from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
-from source_policy import preflight as source_preflight
+from source_policy import preflight as source_preflight, operation_preflight
 from youtube_policy import is_youtube, canonical_url, runtime_options, YouTubeDiagnostics
 
 def validate(url):
@@ -486,8 +486,11 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
     return finish(out)
 
 def inspect(url, callback=None, size_probe_limit=6):
-    diagnostics = YouTubeDiagnostics(callback) if is_youtube(url) else None
+    diagnostics = None
     try:
+        if operation_preflight(url) == "source_deferred":
+            raise SearchRejected("source_deferred")
+        diagnostics = YouTubeDiagnostics(callback) if is_youtube(url) else None
         return _inspect(url, callback, size_probe_limit, diagnostics)
     except Exception as e:
         failure = getattr(callback, 'searchFailure', None)
@@ -498,12 +501,14 @@ def inspect(url, callback=None, size_probe_limit=6):
 
 def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
     try:
+        if operation_preflight(url) == "source_deferred":
+            raise SearchRejected("source_deferred")
         return _download(url, fmt, directory, callback, rate_limit, retry_limit, live_rate, subtitle)
     except Exception as e:
         # Report only a bounded category, before diagnostic() adds source lines.
         failure = getattr(callback, "failureKind", None)
         if failure is not None:
-            failure(classify(e))
+            failure("source_deferred" if isinstance(e, SearchRejected) and e.reason == "source_deferred" else classify(e))
         raise RuntimeError(diagnostic()) from e
 
 

@@ -14,7 +14,7 @@ final class SearchDiagnostics {
    case "queue_busy":case "no_full_video":
    case "js_runtime_missing":case "js_ejs_missing":case "js_runtime_error":
    case "auth_required":case "bot_verification":case "age_restricted":case "members_only":
-   case "youtube_skipped":case "video_unavailable":case "geo_restricted":return value;
+   case "source_deferred":case "youtube_skipped":case "video_unavailable":case "geo_restricted":return value;
    default:return "unknown";
   }
  }
@@ -130,6 +130,11 @@ final class SearchDiagnostics {
    default:return "";
   }
  }
+ /** Availability is separate from route recognition so historical links can still be displayed. */
+ static String operationPreflight(String value){
+  String reason=preflight(value);
+  return !"invalid".equals(reason)&&"youtube".equals(sourceUrl(value))?"source_deferred":reason;
+ }
  /** Canonical public video link for external playback or copying; never fall back silently to the homepage. */
  static String youtubeVideoUrl(String value){
   URI u=parse(value);
@@ -177,6 +182,7 @@ final class SearchDiagnostics {
  }
  static String message(String reason){
   switch(kind(reason)){
+   case "source_deferred":return "Поддержка YouTube временно приостановлена. Выберите другую видеоплощадку.";
    case "collection":return "Это канал, профиль, плейлист или подборка. Сейчас выберите ссылку на отдельное видео.";
    case "unsupported":return "Этот формат ссылки не распознан. Откройте само видео и скопируйте его ссылку.";
    case "no_formats":return "Источник не вернул доступных форматов видео.";

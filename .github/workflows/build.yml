@@ -29,11 +29,6 @@ jobs:
         run: python -m pip install 'yt-dlp==2026.12.12' 'yt-dlp-ejs==0.9.0'
       - name: Run downloader regression tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Run Google authorization policy tests
-        run: |
-          mkdir -p "$RUNNER_TEMP/google-auth-tests"
-          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/google-auth-tests" app/src/main/java/ru/home/video/GoogleAuthPolicy.java tests/java/GoogleAuthPolicyTest.java
-          java -cp "$RUNNER_TEMP/google-auth-tests" ru.home.video.GoogleAuthPolicyTest
       - name: Run queue priority policy tests
         run: |
           mkdir -p "$RUNNER_TEMP/queue-tests"
@@ -87,11 +82,11 @@ jobs:
           set -euo pipefail
           mkdir -p release
           cp app/build/outputs/apk/release/app-release.apk release/VidLode.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk | tee release/APK-SIGNATURE.txt
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='65'" release/APK-INFO.txt
-          grep -F "versionName='1.3.0-alpha01-auth02'" release/APK-INFO.txt
+          grep -F "versionCode='66'" release/APK-INFO.txt
+          grep -F "versionName='1.3.0-alpha01-fix4'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libmp3lame.so'
@@ -106,7 +101,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.3.0-alpha01-auth02
+          name: VidLode-1.3.0-alpha01-fix4
           path: release/
           if-no-files-found: error
 

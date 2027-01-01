@@ -47,7 +47,7 @@ public final class SearchService extends Service {
   if(active!=0){send(reply,ERROR,id,null,"worker_exit");return true;}
   String url=msg.getData().getString("url","");
   boolean diagnose=msg.getData().getBoolean("diagnose",false);
-  String rejected=diagnose?"":SearchDiagnostics.preflight(url);
+  String rejected=diagnose?"":SearchDiagnostics.operationPreflight(url);
   if(!rejected.isEmpty()){send(reply,ERROR,id,null,rejected);return true;}
   final int probe=msg.getData().getInt("probe",6);
   active=id;Callback cb=new Callback(reply,id,new java.io.File(getApplicationInfo().nativeLibraryDir,"libvidlode_qjs.so").getAbsolutePath());callback=cb;

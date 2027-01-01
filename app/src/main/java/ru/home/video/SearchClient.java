@@ -30,7 +30,7 @@ final class SearchClient {
   return request(context,"",0,deadline,cancelled,n->{},true);
  }
  private static JSONObject request(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt,boolean diagnose) throws Exception {
-  String rejected=diagnose?"":SearchDiagnostics.preflight(url);
+  String rejected=diagnose?"":SearchDiagnostics.operationPreflight(url);
   if(!rejected.isEmpty())throw new Failure(rejected);
   while(true){
    if(cancelled.getAsBoolean())throw new Failure("cancelled");

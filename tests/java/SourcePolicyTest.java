@@ -16,8 +16,11 @@ public final class SourcePolicyTest {
    String url=fields[0],source=fields[1],reason=fields[2].equals("-")?"":fields[2];
    eq(url+" source",source,SearchDiagnostics.sourceUrl(url));
    eq(url+" preflight",reason,SearchDiagnostics.preflight(url));
+   eq(url+" operation preflight","youtube".equals(source)&&!"invalid".equals(reason)?"source_deferred":reason,SearchDiagnostics.operationPreflight(url));
    eq(url+" share",!reason.equals("invalid"),SearchDiagnostics.acceptsSharedLink(url));
   }
+  eq("deferred reason","source_deferred",SearchDiagnostics.kind("source_deferred"));
+  eq("deferred message",true,SearchDiagnostics.message("source_deferred").contains("приостановлена"));
   eq("YouTube label","YouTube",SearchDiagnostics.sourceName("youtu.be"));
   eq("Vimeo label","Vimeo",SearchDiagnostics.sourceName("player.vimeo.com"));
   eq("Dailymotion label","Dailymotion",SearchDiagnostics.sourceName("dai.ly"));
