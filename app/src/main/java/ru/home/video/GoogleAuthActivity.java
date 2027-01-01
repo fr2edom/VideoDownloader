@@ -78,7 +78,7 @@ public final class GoogleAuthActivity extends Activity {
         revoke = button("Отозвать доступ VidLode", false);
         revoke.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
                 .setTitle("Отозвать доступ?")
-                .setMessage("Выберите тот же аккаунт. Приложение запросит отзыв выданного ему разрешения Google. Аккаунт с телефона не удаляется.")
+                .setMessage("Выберите тот же аккаунт. Приложение запросит отзыв всех выданных ему разрешений Google. Аккаунт с телефона не удаляется.")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Продолжить", (dialog, which) -> choose(true)).show());
         body.addView(revoke, margins());
@@ -291,7 +291,7 @@ public final class GoogleAuthActivity extends Activity {
         try {
             RevokeAccessRequest request = RevokeAccessRequest.builder().setAccount(account).setScopes(scopes).build();
             Identity.getAuthorizationClient(this).revokeAccess(request)
-                .addOnSuccessListener(ignored -> complete(id, "revoke_ok", 0, "Google подтвердил отзыв разрешения VidLode. Аккаунт не удалён с телефона."))
+                .addOnSuccessListener(ignored -> complete(id, "revoke_ok", 0, "Google подтвердил отзыв разрешений VidLode. Аккаунт не удалён с телефона."))
                 .addOnFailureListener(e -> authFailure(id, e, true));
         } catch (RuntimeException e) { authFailure(id, e, true); }
     }
