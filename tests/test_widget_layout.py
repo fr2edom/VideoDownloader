@@ -43,7 +43,7 @@ class WidgetLayoutTests(unittest.TestCase):
         action = next(x for x in self.layout.iter() if x.get(A + "id") == "@+id/widget_action")
         parent = next(x for x in self.layout.iter() if action in list(x))
         self.assertEqual(parent.get(A + "orientation"), "horizontal")
-        self.assertEqual(action.get(A+"layout_height"),"match_parent")
+        self.assertEqual(action.get(A+"layout_height"),"52dp")
         self.assertGreaterEqual(int(action.get(A+"minHeight")[:-2]),48)
         self.assertTrue(any(x.get(A + "id") == "@+id/widget_speed" for x in parent.iter()))
 

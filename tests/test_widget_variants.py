@@ -78,7 +78,7 @@ class WidgetVariantsTests(unittest.TestCase):
         for name in ("widget_queue", "widget_queue_controls"):
             layout = ET.parse(RES / "layout" / (name + ".xml")).getroot()
             action = next(x for x in layout.iter() if x.get(A + "id") == "@+id/widget_action")
-            self.assertEqual(action.get(A+"layout_height"),"match_parent")
+            self.assertEqual(action.get(A+"layout_height"),"52dp" if name=="widget_queue" else "match_parent")
             self.assertGreaterEqual(int(action.get(A+"minHeight")[:-2]),48)
 
     def test_all_types_discovered_and_cache_pruned(self):
