@@ -73,11 +73,7 @@ final class MediaLibrary {
   LibraryPolicy.Item item(Probe p){return new LibraryPolicy.Item(id,uri,title,category,source,date,bytes,favorite,p==null?LibraryPolicy.UNKNOWN:p.state,p==null?-1:p.bytes);}
  }
  private static String sourceName(String url){
-  try{String host=Uri.parse(url).getHost();if(host==null)return "";host=host.toLowerCase(Locale.ROOT);
-   if(host.equals("vk.com")||host.endsWith(".vk.com")||host.equals("vk.ru")||host.endsWith(".vk.ru")||host.equals("vkvideo.ru")||host.endsWith(".vkvideo.ru"))return "VK Видео";
-   if(host.equals("rutube.ru")||host.endsWith(".rutube.ru"))return "Rutube";
-   if(host.equals("ok.ru")||host.endsWith(".ok.ru"))return "OK.ru";
-   return host;
+  try{return SearchDiagnostics.sourceName(Uri.parse(url).getHost());
   }catch(Exception e){return "";}
  }
  MediaLibrary(MainActivity a){
@@ -566,3 +562,4 @@ final class MediaLibrary {
  private static String bitrate(String value){try{return String.format(Locale.US,"%.2f Мбит/с",Long.parseLong(value)/1_000_000.0);}catch(Exception e){return "—";}}
  private void toast(String message){Toast.makeText(a,message,Toast.LENGTH_SHORT).show();}
 }
+

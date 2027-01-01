@@ -21,7 +21,53 @@ final class SearchDiagnostics {
   if(host(h,"vk.ru")||host(h,"vk.com")||host(h,"vkvideo.ru"))return "vk";
   if(host(h,"ok.ru"))return "ok";
   if(host(h,"rutube.ru"))return "rutube";
+  if(h.equals("youtube.com")||h.equals("www.youtube.com")||h.equals("m.youtube.com")||h.equals("youtu.be"))return "youtube";
+  if(h.equals("vimeo.com")||h.equals("www.vimeo.com")||h.equals("player.vimeo.com"))return "vimeo";
+  if(h.equals("dailymotion.com")||h.equals("www.dailymotion.com")||h.equals("m.dailymotion.com")||h.equals("dai.ly"))return "dailymotion";
   return "other";
+ }
+ static String sourceName(String host){
+  switch(source(host)){
+   case "vk":return "VK Видео";
+   case "ok":return "OK.ru";
+   case "rutube":return "Rutube";
+   case "youtube":return "YouTube";
+   case "vimeo":return "Vimeo";
+   case "dailymotion":return "Dailymotion";
+   default:return host==null?"":host.toLowerCase(Locale.ROOT);
+  }
+ }
+ private static boolean newSource(String site){
+  return "youtube".equals(site)||"vimeo".equals(site)||"dailymotion".equals(site);
+ }
+ private static String newRoute(URI uri,String site){
+  String p=uri.getRawPath(),h=uri.getHost().toLowerCase(Locale.ROOT);
+  if(p==null)p="";
+  switch(site){
+   case "youtube":
+    if(h.equals("youtu.be"))return p.matches("/[A-Za-z0-9_-]{11}/?")?"share":"other";
+    if(p.equals("/watch")||p.equals("/watch/")){
+     String query=uri.getRawQuery();int count=0;boolean valid=false;
+     if(query!=null)for(String part:query.split("&",-1))if(part.startsWith("v=")){count++;valid=part.substring(2).matches("[A-Za-z0-9_-]{11}");}
+     return count==1&&valid?"video":"other";
+    }
+    if(p.matches("/shorts/[A-Za-z0-9_-]{11}/?"))return "shorts";
+    if(p.matches("/embed/[A-Za-z0-9_-]{11}/?"))return "video";
+    if(p.matches("/playlist(?:/.*)?"))return "playlist";
+    if(p.matches("/(?:channel|user|c|@[^/]+)(?:/.*)?"))return "profile";
+    return "other";
+   case "vimeo":
+    if(h.equals("player.vimeo.com"))return p.matches("/video/[0-9]+/?")?"video":"other";
+    if(p.matches("/[0-9]+/?"))return "video";
+    if(p.matches("/(?:channels|showcase|album|groups|user[0-9]+)(?:/.*)?"))return "collection";
+    return "other";
+   case "dailymotion":
+    if(h.equals("dai.ly"))return p.matches("/[A-Za-z0-9]+/?")?"share":"other";
+    if(p.matches("/(?:embed/)?video/[A-Za-z0-9]+(?:_[^/]+)?/?"))return "video";
+    if(p.matches("/(?:playlist|user|channel)(?:/.*)?"))return "collection";
+    return "other";
+   default:return "other";
+  }
  }
  static String route(String path){
   String p=path==null?"":path.toLowerCase(Locale.ROOT);
@@ -39,6 +85,7 @@ final class SearchDiagnostics {
   if(uri==null)return "other";
   String p=uri.getPath()==null?"":uri.getPath().toLowerCase(Locale.ROOT),site=source(uri.getHost());
   String q=uri.getQuery()==null?"":uri.getQuery().toLowerCase(Locale.ROOT);
+  if(newSource(site))return newRoute(uri,site);
   if("rutube".equals(site)){
    if(p.matches("^/video/person(?:/.*)?$"))return "person";
    if(p.matches("^/tags(?:/.*)?$"))return "tag";
@@ -64,11 +111,21 @@ final class SearchDiagnostics {
  }
  static String sourceUrl(String value){URI u=parse(value);return u==null?"other":source(u.getHost());}
  static String routeUrl(String value){return route(parse(value));}
+ /** Share and clipboard use the same host validation as manual and batch search. */
+ private static boolean validSourceUri(URI u){
+  return u!=null&&"https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null
+   &&(u.getPort()==-1||u.getPort()==443)&&!"other".equals(source(u.getHost()));
+ }
+ static boolean acceptsSharedLink(String value){return validSourceUri(parse(value));}
  /** Empty result means pass to the extractor, not guaranteed provider support. */
  static String preflight(String value){
   URI u=parse(value);
-  if(u==null||!"https".equalsIgnoreCase(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||"other".equals(source(u.getHost())))return "invalid";
-  switch(route(u)){case "channel":case "playlist":case "tag":case "profile":case "person":return "collection";default:return "";}
+  if(!validSourceUri(u))return "invalid";
+  switch(route(u)){
+   case "channel":case "playlist":case "tag":case "profile":case "person":case "collection":return "collection";
+   case "other":return newSource(source(u.getHost()))?"unsupported":"";
+   default:return "";
+  }
  }
  static String message(String reason){
   switch(kind(reason)){
@@ -92,3 +149,4 @@ final class SearchDiagnostics {
   }
  }
 }
+

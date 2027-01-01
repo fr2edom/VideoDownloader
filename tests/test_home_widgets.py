@@ -51,8 +51,7 @@ class HomeWidgetTests(unittest.TestCase):
     def test_paste_validation_and_no_automatic_transfer(self):
         self.assertIn('candidate=supportedLink(clip.getItemAt(0).getText())',self.paste)
         self.assertIn('if(candidate!=null)url.setText(candidate)',self.paste)
-        self.assertIn('"https".equalsIgnoreCase(parsed.getScheme())',self.main)
-        self.assertIn('host.equals(domain)||host.endsWith("."+domain)',self.main)
+        self.assertIn('SearchDiagnostics.acceptsSharedLink(candidate)',self.main)
         for forbidden in ('lookup()', 'startQueue()', 'save()', 'QueueStore.add', 'requestStart','coerceToText'):
             self.assertNotIn(forbidden,self.paste)
 
@@ -88,4 +87,5 @@ class HomeWidgetTests(unittest.TestCase):
         self.assertIn('target.id==id&&target.kind.action',self.queue)
 
 if __name__=='__main__':unittest.main()
+
 

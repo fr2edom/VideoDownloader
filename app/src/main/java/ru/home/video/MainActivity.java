@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
  void buildAddScreen(){
  addScreen=new ScrollView(this);addScreen.setFillViewport(true);LinearLayout l=new LinearLayout(this);l.setOrientation(1);addScreen.addView(l);
  TextView title=header("Добавить видео");l.addView(title);
- LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(16),dp(16),dp(16));l.addView(body,new LinearLayout.LayoutParams(-1,0,1));TextView sites=text("VK Видео · RUTUBE · OK.RU",14);sites.setTextColor(0xffaaaaaa);body.addView(sites);
+ LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(16),dp(16),dp(16));l.addView(body,new LinearLayout.LayoutParams(-1,0,1));TextView sites=text("VK Видео · RUTUBE · OK.RU · YouTube · Vimeo · Dailymotion",14);sites.setTextColor(0xffaaaaaa);body.addView(sites);
  LinearLayout field=new LinearLayout(this);field.setGravity(android.view.Gravity.CENTER_VERTICAL);field.setBackground(rounded(0xff282828));LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2);fp.topMargin=dp(18);body.addView(field,fp);TextView link=text("",22);link.setPadding(dp(12),0,dp(8),0);android.graphics.drawable.Drawable chain=getDrawable(R.drawable.ui_link).mutate();chain.setBounds(0,0,dp(24),dp(24));link.setCompoundDrawables(chain,null,null,null);field.addView(link);url=new EditText(this);url.setSingleLine(true);url.setInputType(17);url.setHint("Вставьте ссылку на видео");url.setTextSize(16);url.setBackgroundColor(android.graphics.Color.TRANSPARENT);field.addView(url,new LinearLayout.LayoutParams(0,dp(54),1));erase=new Button(this);erase.setText("×");erase.setTextSize(22);erase.setContentDescription("Очистить ссылку");erase.setBackgroundColor(android.graphics.Color.TRANSPARENT);field.addView(erase,new LinearLayout.LayoutParams(dp(48),dp(54)));erase.setOnClickListener(v->url.setText(""));
  LinearLayout actions=new LinearLayout(this);body.addView(actions);paste=styled("Вставить ссылку",R.drawable.ui_clipboard);inspect=styled("Найти видео",R.drawable.ui_search);for(Button b:new Button[]{paste,inspect}){b.setBackgroundColor(android.graphics.Color.TRANSPARENT);actions.addView(b,new LinearLayout.LayoutParams(0,dp(100),1));}inspect.setTextColor(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff666666,0xff80b82d}));inspect.setCompoundDrawableTintList(inspect.getTextColors());paste.setOnClickListener(v->{android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(c.hasPrimaryClip())url.setText(c.getPrimaryClip().getItemAt(0).coerceToText(this));});inspect.setOnClickListener(v->lookup());
  categoryChoice=styled("Категория: Без категории",R.drawable.ui_folder);categoryChoice.setSingleLine(true);categoryChoice.setEllipsize(android.text.TextUtils.TruncateAt.END);body.addView(categoryChoice,new LinearLayout.LayoutParams(-1,-2));categoryChoice.setOnClickListener(v->chooseAddCategory(this::refreshAddCategory));refreshAddCategory();
@@ -78,12 +78,7 @@ public class MainActivity extends Activity {
  private static String supportedLink(CharSequence text){
   if(text!=null){java.util.regex.Matcher m=android.util.Patterns.WEB_URL.matcher(text);while(m.find()){
    String candidate=m.group().replaceAll("[.,;!?)]+$", "");
-   Uri parsed=Uri.parse(candidate);String host=parsed.getHost();
-   if(!"https".equalsIgnoreCase(parsed.getScheme())||host==null)continue;
-   host=host.toLowerCase(java.util.Locale.ROOT);
-   for(String domain:new String[]{"vk.ru","vk.com","vkvideo.ru","ok.ru","rutube.ru"}){
-    if(host.equals(domain)||host.endsWith("."+domain))return candidate;
-   }
+   if(SearchDiagnostics.acceptsSharedLink(candidate))return candidate;
   }}
   return null;
  }
@@ -471,5 +466,6 @@ public class MainActivity extends Activity {
  void deleteTree(File f){File[] children=f.listFiles();if(children!=null)for(File c:children)deleteTree(c);f.delete();}
  void error(Exception e){runOnUiThread(()->{setBusy(false);lastError=android.util.Log.getStackTraceString(e);progress.setProgress(0);details.setText("");String m=e.getMessage();String low=lastError.toLowerCase(java.util.Locale.ROOT);String friendly=low.contains("only available to followers")?"Видео доступно только подписчикам":low.contains("incompleteread")?"Сервер передал неполный ответ. Повторите поиск позже.":low.contains("unsupported url")?(low.contains("ok.ru/clip/")?"Не удалось обработать ссылку OK Клипа":"Ссылка пока не поддерживается"):(low.contains("no address associated")||low.contains("name resolution"))?"Ошибка DNS. Повторите скачивание той же ссылки и качества.":low.contains("timed out")?"Превышено время ожидания ответа":low.contains("загрузка отменена")?"Загрузка отменена":(m==null?e.toString():m.substring(Math.max(0,m.length()-350)));status.setText(friendly+"\nСообщить об ошибке можно в настройках.");});}
 }
+
 
 

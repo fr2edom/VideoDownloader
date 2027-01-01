@@ -12,11 +12,14 @@ from size_policy import stream_size_info, combined_size, enrich_direct_sizes, po
 from media_policy import native_selection, parse_selection, codec, webm_pair_compatible, hls_selection, hls_vod
 from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
+from source_policy import preflight as source_preflight
+
 def validate(url):
-    p = urlparse(url)
-    host = p.hostname or ''
-    if p.scheme != 'https' or p.username or p.password or not any(host == d or host.endswith('.'+d) for d in ('vkvideo.ru','vk.com','vk.ru','rutube.ru','ok.ru')):
-        raise ValueError('Нужна HTTPS-ссылка на VK Видео, Rutube или OK.ru')
+    reason = source_preflight(url)
+    if reason == 'invalid':
+        raise ValueError('Нужна HTTPS-ссылка на поддерживаемую видеоплощадку')
+    if reason:
+        raise SearchRejected(reason)
 
 def normalize(url):
     validate(url)
@@ -488,3 +491,4 @@ def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_r
         if failure is not None:
             failure(classify(e))
         raise RuntimeError(diagnostic()) from e
+
