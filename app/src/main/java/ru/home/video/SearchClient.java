@@ -24,17 +24,12 @@ final class SearchClient {
  static String lastYouTubeAccess(){return lastYouTubeAccess;}
  private SearchClient(){}
  static JSONObject inspect(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt) throws Exception {
-  return request(context,url,probe,deadline,cancelled,attempt,false,null);
+  return request(context,url,probe,deadline,cancelled,attempt,false);
  }
  static JSONObject diagnose(Context context,long deadline,BooleanSupplier cancelled) throws Exception {
-  return request(context,"",0,deadline,cancelled,n->{},true,null);
+  return request(context,"",0,deadline,cancelled,n->{},true);
  }
- static JSONObject inspectSession(Context context,String url,String cookies,long deadline,BooleanSupplier cancelled,IntConsumer attempt) throws Exception {
-  if(cookies==null||cookies.isEmpty()||cookies.length()>65536)throw new Failure("session_invalid");
-  if(SearchDiagnostics.youtubeVideoUrl(url).isEmpty())throw new Failure("session_scope");
-  return request(context,url,0,deadline,cancelled,attempt,false,cookies);
- }
- private static JSONObject request(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt,boolean diagnose,String cookies) throws Exception {
+ private static JSONObject request(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt,boolean diagnose) throws Exception {
   String rejected=diagnose?"":SearchDiagnostics.preflight(url);
   if(!rejected.isEmpty())throw new Failure(rejected);
   while(true){
@@ -43,7 +38,7 @@ final class SearchClient {
    if(left<=0)throw new Failure("timeout");
    if(SERIAL.tryAcquire(Math.min(100,left),TimeUnit.MILLISECONDS))break;
   }
-  Request request=new Request(context.getApplicationContext(),url,probe,cancelled,attempt,diagnose,cookies);
+  Request request=new Request(context.getApplicationContext(),url,probe,cancelled,attempt,diagnose);
   String outcome="unknown";
   long started=SystemClock.elapsedRealtime();
   try{
@@ -66,10 +61,10 @@ final class SearchClient {
     try{
      if(!diagnose&&"youtube".equals(SearchDiagnostics.sourceUrl(url))){
       long elapsed=Math.max(0,SystemClock.elapsedRealtime()-started);
-      QueueDiagnostics.log(context,"youtube access result="+outcome+" runtime="+request.runtime+" attempts="+request.attempts+" elapsedMs="+elapsed+" method="+(request.sessionTest?"cookies_test":"anonymous"));
+      QueueDiagnostics.log(context,"youtube access result="+outcome+" runtime="+request.runtime+" attempts="+request.attempts+" elapsedMs="+elapsed);
       if(!"cancelled".equals(outcome)&&!cancelled.getAsBoolean()){
        String access="metadata_found".equals(outcome)?"Метаданные получены. Загрузка ещё не проверена.":SearchDiagnostics.messageFor(outcome,url);
-       lastYouTubeAccess="Доступ — последняя проверка "+(request.sessionTest?"с cookies":"без авторизации")+" ("+(elapsed/1000.0)+" с, попыток: "+request.attempts+"):\n"+access+"\n\nДвижок при поиске:\n"+SearchDiagnostics.runtimeMessage(request.runtime);
+       lastYouTubeAccess="Доступ — последняя проверка ("+(elapsed/1000.0)+" с, попыток: "+request.attempts+"):\n"+access+"\n\nДвижок при поиске:\n"+SearchDiagnostics.runtimeMessage(request.runtime);
       }
      }
     }finally{SERIAL.release();}
@@ -78,12 +73,12 @@ final class SearchClient {
  }
  private static final class Request implements ServiceConnection {
   final Context context;final String url;final int probe,id=NEXT.getAndIncrement();
-  final BooleanSupplier cancelled;final IntConsumer attempt;final boolean diagnose,sessionTest;volatile String cookies;
+  final BooleanSupplier cancelled;final IntConsumer attempt;final boolean diagnose;
   final CountDownLatch done=new CountDownLatch(1),cleaned=new CountDownLatch(1);
   volatile boolean closed;boolean bound,finished;Messenger remote;
   volatile String result,reason="worker_exit",runtime="unknown";volatile int attempts;int servicePid;
   final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
-  Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a,boolean diagnostic,String session){context=c;url=u;probe=p;cancelled=stop;attempt=a;diagnose=diagnostic;sessionTest=session!=null;cookies=session;}
+  Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a,boolean diagnostic){context=c;url=u;probe=p;cancelled=stop;attempt=a;diagnose=diagnostic;}
   void bind(){
    if(closed||cancelled.getAsBoolean()){complete(null,"cancelled");return;}
    try{bound=context.bindService(new Intent(context,SearchService.class),this,Context.BIND_AUTO_CREATE);
@@ -94,7 +89,7 @@ final class SearchClient {
    if(closed||finished||cancelled.getAsBoolean()){complete(null,"cancelled");return;}
    remote=new Messenger(binder);
    Message msg=Message.obtain(null,SearchService.START,id,0);msg.replyTo=reply;
-   Bundle b=new Bundle();b.putString("url",url);b.putInt("probe",probe);b.putBoolean("diagnose",diagnose);if(sessionTest)b.putString("session",cookies);cookies=null;msg.setData(b);
+   Bundle b=new Bundle();b.putString("url",url);b.putInt("probe",probe);b.putBoolean("diagnose",diagnose);msg.setData(b);
    try{remote.send(msg);}catch(RemoteException|RuntimeException e){complete(null,"worker_exit");}
   }
   @Override public void onServiceDisconnected(ComponentName name){complete(null,"worker_exit");}
@@ -118,7 +113,6 @@ final class SearchClient {
    if(finished)return;finished=true;result=value;reason=SearchDiagnostics.kind(why);done.countDown();
   }
   void close(){
-   cookies=null;
    try{
     if(!finished&&remote!=null){
      // Stop only this request in the private search process. If its main looper

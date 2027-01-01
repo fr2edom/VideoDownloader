@@ -1,4 +1,4 @@
-import json, os, traceback, time, sys, re, copy, html, io
+import json, os, traceback, time, sys, re, copy, html
 from urllib.request import Request, urlopen
 from urllib.parse import parse_qs, parse_qsl, urlencode
 from yt_dlp.version import __version__
@@ -14,7 +14,6 @@ from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
 from source_policy import preflight as source_preflight
 from youtube_policy import is_youtube, canonical_url, runtime_options, YouTubeDiagnostics
-from session_policy import youtube_cookie_text
 
 def validate(url):
     reason = source_preflight(url)
@@ -104,16 +103,8 @@ def extract_one(url, callback=None, budget=None):
             try:
                 opts = options(callback, retry_limit=0, url=url, diagnostics=getattr(budget, 'youtube_diagnostics', None))
                 opts.update(socket_timeout=budget.timeout(), playlistend=1, extractor_retries=0)
-                session_text = getattr(budget, 'session_text', None)
-                if session_text is not None:
-                    # Supported yt-dlp text stream. Test only, no disk or browser access.
-                    with io.StringIO(session_text) as stream:
-                        opts['cookiefile'] = stream
-                        with SearchYoutubeDL(opts) as y:
-                            result = y.extract_info(url, download=False)
-                else:
-                    with SearchYoutubeDL(opts) as y:
-                        result = y.extract_info(url, download=False)
+                with SearchYoutubeDL(opts) as y:
+                    result = y.extract_info(url, download=False)
                 budget.check()
                 reject_collection(result)
                 return result
@@ -340,15 +331,10 @@ def selected_size(info, fmt):
     return selected_size_info(info, fmt)[0]
 
 
-def _inspect(url, callback=None, size_probe_limit=6, diagnostics=None, session_text=None):
+def _inspect(url, callback=None, size_probe_limit=6, diagnostics=None):
     url = normalize(url)
     budget = SearchBudget(callback, youtube=is_youtube(url))
     budget.youtube_diagnostics = diagnostics
-    if session_text is not None:
-        if not is_youtube(url):
-            raise SearchRejected('session_scope')
-        budget.session_text = session_text
-        budget.max_attempts = 1
     info = extract(url, callback, budget)
     budget.check()
     reject_collection(info)
@@ -509,22 +495,6 @@ def inspect(url, callback=None, size_probe_limit=6):
             base = search_failure(e)
             failure(diagnostics.resolve(e, base) if diagnostics is not None else base)
         raise RuntimeError(diagnostic()) from e
-
-def inspect_session(url, callback, cookie_text):
-    """One explicit metadata-only check; no queue, media, or credentials in results."""
-    diagnostics = YouTubeDiagnostics(callback)
-    try:
-        if not is_youtube(url) or source_preflight(url):
-            raise SearchRejected('session_scope')
-        session_text = youtube_cookie_text(cookie_text)
-        # No optional media size probes in this experiment.
-        record = json.loads(_inspect(url, callback, 0, diagnostics, session_text))
-        return json.dumps({'formatsCount': len(record['formats'])})
-    except Exception as e:
-        reason = diagnostics.resolve(e, search_failure(e))
-        callback.searchFailure(reason)
-        # No exception chain, traceback, cookie or signed URL reaches Android.
-        raise RuntimeError('VidLode session check failed') from None
 
 def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
     try:

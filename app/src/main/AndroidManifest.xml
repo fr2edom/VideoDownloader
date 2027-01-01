@@ -7,6 +7,7 @@
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="VidLode" android:theme="@style/AppTheme" android:name="com.chaquo.python.android.PyApplication" android:allowBackup="false">
 <activity android:name="ru.home.video.MainActivity" android:launchMode="singleTask" android:documentLaunchMode="never" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter><meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/></activity>
+<activity android:name="ru.home.video.GoogleAuthActivity" android:label="Доступ Google" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden"/>
 <activity android:name="ru.home.video.WidgetConfigActivity" android:label="Настройки виджета" android:exported="true">
 <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
 </activity>
@@ -41,5 +42,3 @@
 </receiver>
 <service android:name="ru.home.video.SearchService" android:exported="false" android:process=":search"/>
 </application></manifest>
-
-
