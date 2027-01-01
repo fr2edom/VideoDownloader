@@ -333,7 +333,7 @@ def selected_size(info, fmt):
 
 def _inspect(url, callback=None, size_probe_limit=6, diagnostics=None):
     url = normalize(url)
-    budget = SearchBudget(callback)
+    budget = SearchBudget(callback, youtube=is_youtube(url))
     budget.youtube_diagnostics = diagnostics
     info = extract(url, callback, budget)
     budget.check()

@@ -130,6 +130,27 @@ final class SearchDiagnostics {
    default:return "";
   }
  }
+ /** Canonical public video link for external playback or copying; never fall back silently to the homepage. */
+ static String youtubeVideoUrl(String value){
+  URI u=parse(value);
+  if(u==null||!"youtube".equals(source(u.getHost()))||!preflight(value).isEmpty())return "";
+  String p=u.getRawPath(),id="";
+  if(p.equals("/watch")||p.equals("/watch/")){
+   for(String part:u.getRawQuery().split("&",-1))if(part.startsWith("v="))id=part.substring(2);
+  }else{
+   if(p.endsWith("/"))p=p.substring(0,p.length()-1);
+   id=p.substring(p.lastIndexOf('/')+1);
+  }
+  return id.matches("[A-Za-z0-9_-]{11}")?"https://www.youtube.com/watch?v="+id:"";
+ }
+ static int attemptLimit(String url){return "youtube".equals(sourceUrl(url))?2:3;}
+ static String searchStage(String url,int n){
+  return n==0?"Проверка локального движка YouTube…":"Получение информации: попытка "+n+" из "+attemptLimit(url);
+ }
+ static String messageFor(String reason,String url){
+  if("timeout".equals(kind(reason))&&"youtube".equals(sourceUrl(url)))return "Истекло время проверки YouTube (до 30 с). Попробуйте позже.";
+  return message(reason);
+ }
  static boolean accessRestricted(String reason){
   switch(kind(reason)){case "bot_verification":case "auth_required":case "age_restricted":case "members_only":return true;default:return false;}
  }

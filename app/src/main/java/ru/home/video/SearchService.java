@@ -56,6 +56,7 @@ public final class SearchService extends Service {
    String data=null,reason="unknown";
    try{
     if(diagnose||"youtube".equals(SearchDiagnostics.sourceUrl(url))){
+     if(!diagnose)cb.attempt(0);
      String check=SearchDiagnostics.runtimeCheck(Python.getInstance().getModule("youtube_policy")
        .callAttr("runtime_selftest",cb.javascriptRuntime()).toString());
      send(reply,RUNTIME_CHECK,id,check,null);

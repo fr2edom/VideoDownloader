@@ -3,6 +3,9 @@ import time
 
 MAX_ATTEMPTS = 3
 SOCKET_TIMEOUT = 10.0
+YOUTUBE_MAX_ATTEMPTS = 2
+YOUTUBE_SOCKET_TIMEOUT = 7.0
+YOUTUBE_BUDGET_SECONDS = 25.0
 RETRY_REASONS = frozenset(('dns', 'timeout', 'transient'))
 
 
@@ -13,10 +16,12 @@ class SearchRejected(RuntimeError):
 
 
 class SearchBudget:
-    def __init__(self, callback=None, clock=time.monotonic):
+    def __init__(self, callback=None, clock=time.monotonic, *, youtube=False):
         self.callback = callback
         self.clock = clock
-        self.deadline = clock() + 55.0
+        self.deadline = clock() + (YOUTUBE_BUDGET_SECONDS if youtube else 55.0)
+        self.max_attempts = YOUTUBE_MAX_ATTEMPTS if youtube else MAX_ATTEMPTS
+        self.socket_timeout = YOUTUBE_SOCKET_TIMEOUT if youtube else SOCKET_TIMEOUT
         self.attempts = 0
 
     def check(self):
@@ -26,7 +31,7 @@ class SearchBudget:
             raise SearchRejected('timeout')
 
     def can_attempt(self):
-        return self.attempts < MAX_ATTEMPTS and self.clock() < self.deadline
+        return self.attempts < self.max_attempts and self.clock() < self.deadline
 
     def begin(self):
         self.check()
@@ -38,7 +43,7 @@ class SearchBudget:
 
     def timeout(self):
         self.check()
-        return min(SOCKET_TIMEOUT, max(0.1, self.deadline - self.clock()))
+        return min(self.socket_timeout, max(0.1, self.deadline - self.clock()))
 
     def retry(self, reason):
         self.check()

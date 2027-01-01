@@ -20,6 +20,8 @@ final class SearchClient {
   final String reason;
   Failure(String reason){super(SearchDiagnostics.kind(reason));this.reason=SearchDiagnostics.kind(reason);}
  }
+ private static volatile String lastYouTubeAccess="Доступ: ещё не проверялся в этом запуске";
+ static String lastYouTubeAccess(){return lastYouTubeAccess;}
  private SearchClient(){}
  static JSONObject inspect(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt) throws Exception {
   return request(context,url,probe,deadline,cancelled,attempt,false);
@@ -37,6 +39,8 @@ final class SearchClient {
    if(SERIAL.tryAcquire(Math.min(100,left),TimeUnit.MILLISECONDS))break;
   }
   Request request=new Request(context.getApplicationContext(),url,probe,cancelled,attempt,diagnose);
+  String outcome="unknown";
+  long started=SystemClock.elapsedRealtime();
   try{
    MAIN.post(request::bind);
    while(true){
@@ -45,14 +49,26 @@ final class SearchClient {
     if(left<=0)throw new Failure("timeout");
     if(request.done.await(Math.min(100,left),TimeUnit.MILLISECONDS)){
      if(cancelled.getAsBoolean())throw new Failure("cancelled");
-     if(request.result!=null)return new JSONObject(request.result);
+     if(request.result!=null){JSONObject obj=new JSONObject(request.result);outcome="metadata_found";return obj;}
      throw new Failure(request.reason);
     }
    }
-  }finally{
+  }catch(Failure e){outcome=e.reason;throw e;}
+  finally{
    request.closed=true;MAIN.post(request::close);
    try{request.cleaned.await(Math.min(SearchGate.CLEANUP_MS,SearchGate.remaining(deadline,SystemClock.elapsedRealtime())),TimeUnit.MILLISECONDS);}
-   finally{SERIAL.release();}
+   finally{
+    try{
+     if(!diagnose&&"youtube".equals(SearchDiagnostics.sourceUrl(url))){
+      long elapsed=Math.max(0,SystemClock.elapsedRealtime()-started);
+      QueueDiagnostics.log(context,"youtube access result="+outcome+" runtime="+request.runtime+" attempts="+request.attempts+" elapsedMs="+elapsed);
+      if(!"cancelled".equals(outcome)&&!cancelled.getAsBoolean()){
+       String access="metadata_found".equals(outcome)?"Метаданные получены. Загрузка ещё не проверена.":SearchDiagnostics.messageFor(outcome,url);
+       lastYouTubeAccess="Доступ — последняя проверка ("+(elapsed/1000.0)+" с, попыток: "+request.attempts+"):\n"+access+"\n\nДвижок при поиске:\n"+SearchDiagnostics.runtimeMessage(request.runtime);
+      }
+     }
+    }finally{SERIAL.release();}
+   }
   }
  }
  private static final class Request implements ServiceConnection {
@@ -60,7 +76,7 @@ final class SearchClient {
   final BooleanSupplier cancelled;final IntConsumer attempt;final boolean diagnose;
   final CountDownLatch done=new CountDownLatch(1),cleaned=new CountDownLatch(1);
   volatile boolean closed;boolean bound,finished;Messenger remote;
-  volatile String result,reason="worker_exit";int servicePid;
+  volatile String result,reason="worker_exit",runtime="unknown";volatile int attempts;int servicePid;
   final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
   Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a,boolean diagnostic){context=c;url=u;probe=p;cancelled=stop;attempt=a;diagnose=diagnostic;}
   void bind(){
@@ -87,8 +103,8 @@ final class SearchClient {
     return true;
    }
    if(closed||cancelled.getAsBoolean())return true;
-   if(msg.what==SearchService.ATTEMPT){try{attempt.accept(Integer.parseInt(value));}catch(RuntimeException ignored){}}
-   else if(msg.what==SearchService.RUNTIME_CHECK)QueueDiagnostics.log(context,"youtube runtime check="+SearchDiagnostics.runtimeCheck(value)+" standalone="+diagnose);
+   if(msg.what==SearchService.ATTEMPT){try{int n=Integer.parseInt(value);attempts=n;attempt.accept(n);}catch(RuntimeException ignored){}}
+   else if(msg.what==SearchService.RUNTIME_CHECK){runtime=SearchDiagnostics.runtimeCheck(value);QueueDiagnostics.log(context,"youtube runtime check="+runtime+" standalone="+diagnose);}
    else if(msg.what==SearchService.OK)complete(value,"extractor_error");
    else if(msg.what==SearchService.ERROR)complete(null,msg.getData().getString("reason","unknown"));
    return true;

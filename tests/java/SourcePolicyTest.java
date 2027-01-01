@@ -41,6 +41,19 @@ public final class SourcePolicyTest {
   eq("cancellation preserved","cancelled",SearchDiagnostics.batchOutcome("cancelled",4,0));
   eq("runtime pass","pass",SearchDiagnostics.runtimeCheck("pass"));
   eq("runtime unknown sanitized","unknown",SearchDiagnostics.runtimeCheck("https://example.com/token"));
+  String canonical="https://www.youtube.com/watch?v=AbCdEf123_-";
+  for(String u:new String[]{canonical,"https://youtu.be/AbCdEf123_-?si=token","https://m.youtube.com/watch?list=PLabc&v=AbCdEf123_-","https://youtube.com/shorts/AbCdEf123_-/","https://youtube.com/embed/AbCdEf123_-"}){
+   eq("external canonical",canonical,SearchDiagnostics.youtubeVideoUrl(u));
+   eq("YouTube deadline",30000L,SearchGate.deadline(0,u));
+   eq("YouTube attempts",2,SearchDiagnostics.attemptLimit(u));
+  }
+  for(String u:new String[]{"","https://youtube.com/","https://youtube.com/playlist?list=abc","https://youtube.com.evil.test/watch?v=AbCdEf123_-","https://user@youtube.com/watch?v=AbCdEf123_-","https://youtube.com/watch?v=AbCdEf123_-&v=AbCdEf123_-"})eq("no fallback or untrusted link","",SearchDiagnostics.youtubeVideoUrl(u));
+  eq("legacy deadline",60000L,SearchGate.deadline(0,"https://rutube.ru/video/example"));
+  eq("legacy attempts",3,SearchDiagnostics.attemptLimit("https://rutube.ru/video/example"));
+  eq("engine phase label","Проверка локального движка YouTube…",SearchDiagnostics.searchStage(canonical,0));
+  eq("attempt label","Получение информации: попытка 2 из 2",SearchDiagnostics.searchStage(canonical,2));
+  eq("YouTube timeout label",true,SearchDiagnostics.messageFor("timeout",canonical).contains("30 с"));
+  eq("legacy timeout label",true,SearchDiagnostics.messageFor("timeout","https://rutube.ru/video/example").contains("60 с"));
   System.out.println("Source policy: "+passed+" checks passed");
  }
 }
