@@ -9,6 +9,18 @@ git -C "$WORK/source" remote add origin https://github.com/quickjs-ng/quickjs.gi
 git -C "$WORK/source" fetch --quiet --depth=1 origin "$PIN"
 git -C "$WORK/source" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$WORK/source" rev-parse HEAD)" = "$PIN"
+# GCC 15/16 headers preserve const on strrchr. Keep the mutable pointer for
+# filename normalization, and use a separate const pointer for base_name.
+python - "$WORK/source/quickjs.c" <<'PY_PATCH'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+old = "    p = strrchr(base_name, '/');\n    if (p)\n        len = p - base_name;"
+new = "    const char *base_slash = strrchr(base_name, '/');\n    if (base_slash)\n        len = base_slash - base_name;"
+assert s.count(old) == 1, "Pinned QuickJS const fix no longer matches"
+p.write_text(s.replace(old, new))
+PY_PATCH
 cmake -S "$ROOT/scripts/quickjs-runner" -B "$WORK/host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DQJS_SOURCE="$WORK/source"
 cmake --build "$WORK/host" --target vidlode_qjs
 HOST="$WORK/host/vidlode_qjs"
@@ -48,7 +60,7 @@ dest = pathlib.Path('release-source')
 dest.mkdir(exist_ok=True)
 for f in dist.files or []:
     if 'licenses' in f.parts and f.name.lower().startswith(('license', 'copying', 'notice')):
-        shutil.copyfile(dist.locate_file(f), dest / ('EJS-' + f.name))
+        shutil.copyfile(dist.locate_file(f), dest / ('EJS-' + '-'.join(f.parts[f.parts.index('licenses')+1:])))
 print('QuickJS restricted runner, yt-dlp runtime discovery, and EJS script initialization: PASS')
 PY
 NDK="${ANDROID_HOME:?}/ndk/28.2.13676358"
@@ -66,3 +78,11 @@ READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 mkdir -p "$ROOT/release-source"
 cp "$WORK/source/LICENSE" "$ROOT/release-source/QuickJS-NG-LICENSE.txt"
 printf '%s\n' "QuickJS-NG MIT license; source: https://github.com/quickjs-ng/quickjs/tree/$PIN" "EJS 0.9.0: https://github.com/yt-dlp/ejs" > "$ROOT/release-source/QuickJS-NG-SOURCE.txt"
+
+# Licenses are available both in the artifact archive and inside VidLode Settings.
+ASSET="$ROOT/app/src/main/assets/licenses"
+mkdir -p "$ASSET"
+cp "$ROOT/release-source/QuickJS-NG-LICENSE.txt" "$ASSET/QuickJS-NG.txt"
+for license in "$ROOT"/release-source/EJS-*; do
+  if [[ -f "$license" ]]; then cp "$license" "$ASSET/$(basename "$license").txt"; fi
+done
