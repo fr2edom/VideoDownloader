@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
  void buildAddScreen(){
  addScreen=new ScrollView(this);addScreen.setFillViewport(true);LinearLayout l=new LinearLayout(this);l.setOrientation(1);addScreen.addView(l);
  TextView title=header("Добавить видео");l.addView(title);
- LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(16),dp(16),dp(16));l.addView(body,new LinearLayout.LayoutParams(-1,0,1));TextView sites=text("VK Видео · RUTUBE · OK.RU · Vimeo · Dailymotion",14);sites.setTextColor(0xffaaaaaa);body.addView(sites);
+ LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(16),dp(16),dp(16));l.addView(body,new LinearLayout.LayoutParams(-1,0,1));TextView sites=text("VK Видео · RUTUBE · OK.RU · Vimeo · TikTok",14);sites.setTextColor(0xffaaaaaa);body.addView(sites);
  LinearLayout field=new LinearLayout(this);field.setGravity(android.view.Gravity.CENTER_VERTICAL);field.setBackground(rounded(0xff282828));LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2);fp.topMargin=dp(18);body.addView(field,fp);TextView link=text("",22);link.setPadding(dp(12),0,dp(8),0);android.graphics.drawable.Drawable chain=getDrawable(R.drawable.ui_search).mutate();chain.setBounds(0,0,dp(24),dp(24));link.setCompoundDrawables(chain,null,null,null);field.addView(link);url=new EditText(this);url.setSingleLine(true);url.setInputType(17);url.setHint("Вставьте ссылку на видео");url.setTextSize(16);url.setBackgroundColor(android.graphics.Color.TRANSPARENT);field.addView(url,new LinearLayout.LayoutParams(0,dp(54),1));erase=new Button(this);erase.setText("×");erase.setTextSize(22);erase.setContentDescription("Очистить ссылку");erase.setBackgroundColor(android.graphics.Color.TRANSPARENT);field.addView(erase,new LinearLayout.LayoutParams(dp(48),dp(54)));erase.setOnClickListener(v->url.setText(""));
  LinearLayout actions=new LinearLayout(this);body.addView(actions);paste=styled("Вставить ссылку",R.drawable.ui_clipboard);inspect=styled("Найти видео",R.drawable.ui_search);for(Button b:new Button[]{paste,inspect}){b.setBackgroundColor(android.graphics.Color.TRANSPARENT);actions.addView(b,new LinearLayout.LayoutParams(0,dp(100),1));}inspect.setTextColor(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff666666,0xff80b82d}));inspect.setCompoundDrawableTintList(inspect.getTextColors());paste.setOnClickListener(v->{android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(c.hasPrimaryClip())url.setText(c.getPrimaryClip().getItemAt(0).coerceToText(this));});inspect.setOnClickListener(v->lookup());
  categoryChoice=styled("Категория: Без категории",R.drawable.ui_folder);categoryChoice.setSingleLine(true);categoryChoice.setEllipsize(android.text.TextUtils.TruncateAt.END);body.addView(categoryChoice,new LinearLayout.LayoutParams(-1,-2));categoryChoice.setOnClickListener(v->chooseAddCategory(this::refreshAddCategory));refreshAddCategory();
@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
   emptyResult();result.removeAllViews();result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
   LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(14),dp(14),dp(14));card.setBackground(rounded(0xff262626));
   LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(12);result.addView(card,cp);
-  TextView title=text("source_deferred".equals(reason)?"YouTube приостановлен":SearchDiagnostics.accessRestricted(reason)?"Доступ ограничен":"Не удалось найти видео",18);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(0xffe17878);card.addView(title);
+  TextView title=text("source_deferred".equals(reason)?"YouTube приостановлен":"source_removed".equals(reason)?"Источник исключён":SearchDiagnostics.accessRestricted(reason)?"Доступ ограничен":"Не удалось найти видео",18);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(0xffe17878);card.addView(title);
   TextView explanation=text(SearchDiagnostics.messageFor(reason,link),15);explanation.setPadding(0,dp(8),0,dp(12));card.addView(explanation);
   if(!target.isEmpty()){
    if(SearchDiagnostics.accessRestricted(reason)){
@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
     if(clipboard!=null){clipboard.setPrimaryClip(android.content.ClipData.newPlainText("YouTube",target));Toast.makeText(this,"Ссылка скопирована",Toast.LENGTH_SHORT).show();}
    });card.addView(copy);
   }
-  if(retry&&!"source_deferred".equals(reason)&&!SearchDiagnostics.accessRestricted(reason)){Button button=styled("Повторить поиск",R.drawable.ui_refresh);button.setOnClickListener(v->lookup());card.addView(button);}
+  if(retry&&!"source_deferred".equals(reason)&&!"source_removed".equals(reason)&&!SearchDiagnostics.accessRestricted(reason)){Button button=styled("Повторить поиск",R.drawable.ui_refresh);button.setOnClickListener(v->lookup());card.addView(button);}
   Button log=styled("Сохранить журнал",R.drawable.ui_document);log.setOnClickListener(v->exportQueueJournal());card.addView(log);
  }
  private void openYouTube(String link){

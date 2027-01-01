@@ -353,7 +353,7 @@ public class DownloadService extends Service {
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
   public void retry(){if(w.cancelled)return;w.stats.retry();w.stats.event(System.currentTimeMillis(),"Повторная попытка скачивания");w.beat("retry");checkpoint(true);}
-  public void failureKind(String kind){if(w.cancelled)w.failureKind="cancelled";else if("source_deferred".equals(kind)){w.failureKind="permanent";w.failure=SearchDiagnostics.message(kind);}else if("transient".equals(kind)||"permanent".equals(kind))w.failureKind=kind;}
+  public void failureKind(String kind){if(w.cancelled)w.failureKind="cancelled";else if("source_deferred".equals(kind)||"source_removed".equals(kind)){w.failureKind="permanent";w.failure=SearchDiagnostics.message(kind);}else if("transient".equals(kind)||"permanent".equals(kind))w.failureKind=kind;}
   public long rateBytes(){return w.rateBytes();}
   public void rateHeartbeat(){if(!w.cancelled){w.beat("rate_wait");checkpoint(false);}}
   public boolean cancelled(){return w.cancelled;}

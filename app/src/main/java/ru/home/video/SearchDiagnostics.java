@@ -14,7 +14,7 @@ final class SearchDiagnostics {
    case "queue_busy":case "no_full_video":
    case "js_runtime_missing":case "js_ejs_missing":case "js_runtime_error":
    case "auth_required":case "bot_verification":case "age_restricted":case "members_only":
-   case "source_deferred":case "youtube_skipped":case "video_unavailable":case "geo_restricted":return value;
+   case "source_removed":case "source_deferred":case "youtube_skipped":case "video_unavailable":case "geo_restricted":return value;
    default:return "unknown";
   }
  }
@@ -26,6 +26,7 @@ final class SearchDiagnostics {
   if(host(h,"rutube.ru"))return "rutube";
   if(h.equals("youtube.com")||h.equals("www.youtube.com")||h.equals("m.youtube.com")||h.equals("youtu.be"))return "youtube";
   if(h.equals("vimeo.com")||h.equals("www.vimeo.com")||h.equals("player.vimeo.com"))return "vimeo";
+  if(h.equals("tiktok.com")||h.equals("www.tiktok.com")||h.equals("m.tiktok.com")||h.equals("vm.tiktok.com")||h.equals("vt.tiktok.com"))return "tiktok";
   if(h.equals("dailymotion.com")||h.equals("www.dailymotion.com")||h.equals("m.dailymotion.com")||h.equals("dai.ly"))return "dailymotion";
   return "other";
  }
@@ -36,12 +37,13 @@ final class SearchDiagnostics {
    case "rutube":return "Rutube";
    case "youtube":return "YouTube";
    case "vimeo":return "Vimeo";
+   case "tiktok":return "TikTok";
    case "dailymotion":return "Dailymotion";
    default:return host==null?"":host.toLowerCase(Locale.ROOT);
   }
  }
  private static boolean newSource(String site){
-  return "youtube".equals(site)||"vimeo".equals(site)||"dailymotion".equals(site);
+  return "youtube".equals(site)||"vimeo".equals(site)||"dailymotion".equals(site)||"tiktok".equals(site);
  }
  private static String newRoute(URI uri,String site){
   String p=uri.getRawPath(),h=uri.getHost().toLowerCase(Locale.ROOT);
@@ -63,6 +65,12 @@ final class SearchDiagnostics {
     if(h.equals("player.vimeo.com"))return p.matches("/video/[0-9]+/?")?"video":"other";
     if(p.matches("/[0-9]+/?"))return "video";
     if(p.matches("/(?:channels|showcase|album|groups|user[0-9]+)(?:/.*)?"))return "collection";
+    return "other";
+   case "tiktok":
+    if(h.equals("vm.tiktok.com")||h.equals("vt.tiktok.com"))return p.matches("/[A-Za-z0-9_]+/?")?"share":"other";
+    if((h.equals("tiktok.com")||h.equals("www.tiktok.com"))&&p.matches("/t/[A-Za-z0-9_]+/?"))return "share";
+    if(p.matches("/(?:@[A-Za-z0-9_.-]+/video|share/video|embed)/[0-9]+/?"))return "video";
+    if(p.matches("/@[A-Za-z0-9_.-]+/?")||p.matches("/(?:@[A-Za-z0-9_.-]+/collection|tag|music|sticker|discover)(?:/.*)?"))return "collection";
     return "other";
    case "dailymotion":
     if(h.equals("dai.ly"))return p.matches("/[A-Za-z0-9]+/?")?"share":"other";
@@ -133,7 +141,11 @@ final class SearchDiagnostics {
  /** Availability is separate from route recognition so historical links can still be displayed. */
  static String operationPreflight(String value){
   String reason=preflight(value);
-  return !"invalid".equals(reason)&&"youtube".equals(sourceUrl(value))?"source_deferred":reason;
+  if("invalid".equals(reason))return reason;
+  String site=sourceUrl(value);
+  if("youtube".equals(site))return "source_deferred";
+  if("dailymotion".equals(site))return "source_removed";
+  return reason;
  }
  /** Canonical public video link for external playback or copying; never fall back silently to the homepage. */
  static String youtubeVideoUrl(String value){
@@ -182,6 +194,7 @@ final class SearchDiagnostics {
  }
  static String message(String reason){
   switch(kind(reason)){
+   case "source_removed":return "Dailymotion исключён из списка источников. Вместо него добавлен TikTok.";
    case "source_deferred":return "Поддержка YouTube временно приостановлена. Выберите другую видеоплощадку.";
    case "collection":return "Это канал, профиль, плейлист или подборка. Сейчас выберите ссылку на отдельное видео.";
    case "unsupported":return "Этот формат ссылки не распознан. Откройте само видео и скопируйте его ссылку.";

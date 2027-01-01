@@ -4,7 +4,7 @@ Keep new source shapes aligned with SearchDiagnostics.java via the shared vector
 Recognition is not a promise of availability or extractor success.
 """
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 
 def source(host):
@@ -18,6 +18,7 @@ def source(host):
     for name, hosts in (
         ('youtube', ('youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be')),
         ('vimeo', ('vimeo.com', 'www.vimeo.com', 'player.vimeo.com')),
+        ('tiktok', ('tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com')),
         ('dailymotion', ('dailymotion.com', 'www.dailymotion.com', 'm.dailymotion.com', 'dai.ly')),
     ):
         if host in hosts:
@@ -60,6 +61,9 @@ def preflight(url):
         if re.match(r'^/(?:channels|showcase|album|groups|user[0-9]+)(?:/|$)', path):
             return 'collection'
         return 'unsupported'
+    if kind == 'tiktok':
+        route = tiktok_route(host, path)
+        return '' if route in ('video', 'share') else 'collection' if route == 'collection' else 'unsupported'
     if kind == 'dailymotion':
         if host == 'dai.ly':
             return '' if re.fullmatch(r'/[A-Za-z0-9]+/?', path) else 'unsupported'
@@ -71,9 +75,37 @@ def preflight(url):
     return ''
 
 
+def tiktok_route(host, path):
+    """Single videos and short links supported by the pinned TikTok extractors."""
+    if host in ('vm.tiktok.com', 'vt.tiktok.com'):
+        return 'share' if re.fullmatch(r'/[A-Za-z0-9_]+/?', path) else 'other'
+    if host in ('tiktok.com', 'www.tiktok.com') and re.fullmatch(r'/t/[A-Za-z0-9_]+/?', path):
+        return 'share'
+    if re.fullmatch(r'/(?:@[A-Za-z0-9_.-]+/video|share/video|embed)/[0-9]+/?', path):
+        return 'video'
+    if re.fullmatch(r'/@[A-Za-z0-9_.-]+/?', path) or re.match(r'^/(?:@[A-Za-z0-9_.-]+/collection|tag|music|sticker|discover)(?:/|$)', path):
+        return 'collection'
+    return 'other'
+
+
+def tiktok_video_url(url):
+    """Validate a direct TikTok video destination and canonicalize only its host."""
+    if preflight(url):
+        return ''
+    p = urlsplit(url)
+    if source(p.hostname) != 'tiktok' or tiktok_route(p.hostname, p.path) != 'video':
+        return ''
+    return urlunsplit(p._replace(netloc='www.tiktok.com'))
+
+
 def operation_preflight(url):
     """Recognize deferred sources without contacting the network."""
     reason = preflight(url)
-    if reason != 'invalid' and source(urlsplit(url).hostname) == 'youtube':
+    if reason == 'invalid':
+        return reason
+    provider = source(urlsplit(url).hostname)
+    if provider == 'youtube':
         return 'source_deferred'
+    if provider == 'dailymotion':
+        return 'source_removed'
     return reason

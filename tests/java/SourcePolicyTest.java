@@ -16,14 +16,21 @@ public final class SourcePolicyTest {
    String url=fields[0],source=fields[1],reason=fields[2].equals("-")?"":fields[2];
    eq(url+" source",source,SearchDiagnostics.sourceUrl(url));
    eq(url+" preflight",reason,SearchDiagnostics.preflight(url));
-   eq(url+" operation preflight","youtube".equals(source)&&!"invalid".equals(reason)?"source_deferred":reason,SearchDiagnostics.operationPreflight(url));
+   String operation="invalid".equals(reason)?reason:"youtube".equals(source)?"source_deferred":"dailymotion".equals(source)?"source_removed":reason;
+   eq(url+" operation preflight",operation,SearchDiagnostics.operationPreflight(url));
    eq(url+" share",!reason.equals("invalid"),SearchDiagnostics.acceptsSharedLink(url));
   }
   eq("deferred reason","source_deferred",SearchDiagnostics.kind("source_deferred"));
   eq("deferred message",true,SearchDiagnostics.message("source_deferred").contains("приостановлена"));
   eq("YouTube label","YouTube",SearchDiagnostics.sourceName("youtu.be"));
   eq("Vimeo label","Vimeo",SearchDiagnostics.sourceName("player.vimeo.com"));
-  eq("Dailymotion label","Dailymotion",SearchDiagnostics.sourceName("dai.ly"));
+  eq("Dailymotion historical label","Dailymotion",SearchDiagnostics.sourceName("dai.ly"));
+  eq("TikTok label","TikTok",SearchDiagnostics.sourceName("vm.tiktok.com"));
+  eq("removed reason","source_removed",SearchDiagnostics.kind("source_removed"));
+  eq("removed message",true,SearchDiagnostics.message("source_removed").contains("Dailymotion"));
+  eq("TikTok direct route","video",SearchDiagnostics.routeUrl("https://www.tiktok.com/@sample/video/123"));
+  eq("TikTok short route","share",SearchDiagnostics.routeUrl("https://vt.tiktok.com/ZExample2/"));
+  eq("TikTok collection route","collection",SearchDiagnostics.routeUrl("https://www.tiktok.com/@sample"));
   eq("legacy label","VK Видео",SearchDiagnostics.sourceName("vkvideo.ru"));
   eq("shorts route","shorts",SearchDiagnostics.routeUrl("https://youtube.com/shorts/AbCdEf123_-"));
   eq("short link route","share",SearchDiagnostics.routeUrl("https://youtu.be/AbCdEf123_-"));

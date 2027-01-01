@@ -12,7 +12,7 @@ from size_policy import stream_size_info, combined_size, enrich_direct_sizes, po
 from media_policy import native_selection, parse_selection, codec, webm_pair_compatible, hls_selection, hls_vod
 from subtitle_policy import choices as subtitle_choices, fetch_sidecar
 
-from source_policy import preflight as source_preflight, operation_preflight
+from source_policy import preflight as source_preflight, operation_preflight, source as source_name, tiktok_video_url
 from youtube_policy import is_youtube, canonical_url, runtime_options, YouTubeDiagnostics
 
 def validate(url):
@@ -27,6 +27,11 @@ def normalize(url):
     if is_youtube(url):
         return canonical_url(url)
     p = urlparse(url)
+    if source_name(p.hostname) == "tiktok":
+        direct = tiktok_video_url(url)
+        if direct:
+            return direct
+        return urlunparse(p._replace(netloc="www.tiktok.com")) if p.hostname == "tiktok.com" else url
     if p.hostname == "vk.ru":
         p = p._replace(netloc="vk.com")
         url = urlunparse(p)
@@ -96,14 +101,30 @@ class SearchYoutubeDL(yt_dlp.YoutubeDL):
         return super().process_ie_result(ie_result, *args, **kwargs)
 
 
+class TikTokYoutubeDL(SearchYoutubeDL):
+    """Keep redirects from TikTok share links on individual TikTok videos."""
+    def process_ie_result(self, ie_result, *args, **kwargs):
+        reject_collection(ie_result)
+        if isinstance(ie_result, dict) and ie_result.get('_type') in ('url', 'url_transparent'):
+            target = ie_result.get('url')
+            direct = tiktok_video_url(target)
+            if not direct:
+                raise SearchRejected('collection' if source_preflight(target) == 'collection' else 'unsupported')
+            ie_result = {**ie_result, 'url': direct, 'ie_key': 'TikTok'}
+        if isinstance(ie_result, dict) and ie_result.get('is_live'):
+            raise SearchRejected('unsupported')
+        return super().process_ie_result(ie_result, *args, **kwargs)
+
+
 def extract_one(url, callback=None, budget=None):
+    tiktok = source_name(urlparse(url).hostname) == 'tiktok'
     if budget is not None:
         while True:
             budget.begin()
             try:
                 opts = options(callback, retry_limit=0, url=url, diagnostics=getattr(budget, 'youtube_diagnostics', None))
                 opts.update(socket_timeout=budget.timeout(), playlistend=1, extractor_retries=0)
-                with SearchYoutubeDL(opts) as y:
+                with (TikTokYoutubeDL if tiktok else SearchYoutubeDL)(opts) as y:
                     result = y.extract_info(url, download=False)
                 budget.check()
                 reject_collection(result)
@@ -122,7 +143,7 @@ def extract_one(url, callback=None, budget=None):
         if callback and callback.cancelled(): raise RuntimeError('Загрузка отменена')
         if callback: callback.attempt(attempt + 1)
         try:
-            with yt_dlp.YoutubeDL(options(callback, url=url)) as y:
+            with (TikTokYoutubeDL if tiktok else yt_dlp.YoutubeDL)(options(callback, url=url)) as y:
                 result = y.extract_info(url, download=False)
         except Exception as e:
             check_cancelled(callback)
@@ -488,8 +509,9 @@ def _download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_
 def inspect(url, callback=None, size_probe_limit=6):
     diagnostics = None
     try:
-        if operation_preflight(url) == "source_deferred":
-            raise SearchRejected("source_deferred")
+        reason = operation_preflight(url)
+        if reason in ("source_deferred", "source_removed"):
+            raise SearchRejected(reason)
         diagnostics = YouTubeDiagnostics(callback) if is_youtube(url) else None
         return _inspect(url, callback, size_probe_limit, diagnostics)
     except Exception as e:
@@ -501,14 +523,15 @@ def inspect(url, callback=None, size_probe_limit=6):
 
 def download(url, fmt, directory, callback, rate_limit=0, retry_limit=10, live_rate=False, subtitle=''):
     try:
-        if operation_preflight(url) == "source_deferred":
-            raise SearchRejected("source_deferred")
+        reason = operation_preflight(url)
+        if reason in ("source_deferred", "source_removed"):
+            raise SearchRejected(reason)
         return _download(url, fmt, directory, callback, rate_limit, retry_limit, live_rate, subtitle)
     except Exception as e:
         # Report only a bounded category, before diagnostic() adds source lines.
         failure = getattr(callback, "failureKind", None)
         if failure is not None:
-            failure("source_deferred" if isinstance(e, SearchRejected) and e.reason == "source_deferred" else classify(e))
+            failure(e.reason if isinstance(e, SearchRejected) and e.reason in ("source_deferred", "source_removed") else classify(e))
         raise RuntimeError(diagnostic()) from e
 
 
