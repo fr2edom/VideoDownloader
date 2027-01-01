@@ -7,7 +7,7 @@ import com.chaquo.python.Python;
 
 /** Private, separate process. No queue or media writes. One inspection at a time. */
 public final class SearchService extends Service {
- static final int START=1, STOP=2, ATTEMPT=3, OK=4, ERROR=5, STARTED=6;
+ static final int START=1, STOP=2, ATTEMPT=3, OK=4, ERROR=5, STARTED=6, RUNTIME_CHECK=7;
  private final Handler main=new Handler(Looper.getMainLooper());
  private final Messenger endpoint=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
  private int active=0;
@@ -46,7 +46,8 @@ public final class SearchService extends Service {
   Messenger reply=msg.replyTo;
   if(active!=0){send(reply,ERROR,id,null,"worker_exit");return true;}
   String url=msg.getData().getString("url","");
-  String rejected=SearchDiagnostics.preflight(url);
+  boolean diagnose=msg.getData().getBoolean("diagnose",false);
+  String rejected=diagnose?"":SearchDiagnostics.preflight(url);
   if(!rejected.isEmpty()){send(reply,ERROR,id,null,rejected);return true;}
   final int probe=msg.getData().getInt("probe",6);
   active=id;Callback cb=new Callback(reply,id,new java.io.File(getApplicationInfo().nativeLibraryDir,"libvidlode_qjs.so").getAbsolutePath());callback=cb;
@@ -54,8 +55,14 @@ public final class SearchService extends Service {
   new Thread(()->{
    String data=null,reason="unknown";
    try{
-    data=Python.getInstance().getModule("downloader").callAttr("inspect",url,cb,probe).toString();
-    if(data.length()>200000){data=null;reason="extractor_error";}
+    if(diagnose||"youtube".equals(SearchDiagnostics.sourceUrl(url))){
+     String check=SearchDiagnostics.runtimeCheck(Python.getInstance().getModule("youtube_policy")
+       .callAttr("runtime_selftest",cb.javascriptRuntime()).toString());
+     send(reply,RUNTIME_CHECK,id,check,null);
+     if(diagnose)data=new org.json.JSONObject().put("runtime",check).toString();
+    }
+    if(!diagnose&&!cb.cancelled)data=Python.getInstance().getModule("downloader").callAttr("inspect",url,cb,probe).toString();
+    if(data!=null&&data.length()>200000){data=null;reason="extractor_error";}
    }catch(Exception e){reason=cb.reason;}
    final String result=data,why=reason;
    main.post(()->{if(active!=id)return;active=0;callback=null;

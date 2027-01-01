@@ -13,7 +13,8 @@ final class SearchDiagnostics {
    case "extractor_metadata":case "extractor_error":case "protected":case "worker_exit":
    case "queue_busy":case "no_full_video":
    case "js_runtime_missing":case "js_ejs_missing":case "js_runtime_error":
-   case "auth_required":case "video_unavailable":case "geo_restricted":return value;
+   case "auth_required":case "bot_verification":case "age_restricted":case "members_only":
+   case "youtube_skipped":case "video_unavailable":case "geo_restricted":return value;
    default:return "unknown";
   }
  }
@@ -129,6 +130,30 @@ final class SearchDiagnostics {
    default:return "";
   }
  }
+ static boolean accessRestricted(String reason){
+  switch(kind(reason)){case "bot_verification":case "auth_required":case "age_restricted":case "members_only":return true;default:return false;}
+ }
+ static boolean skipYouTubeAfterVerification(boolean blocked,String url){
+  return blocked&&"youtube".equals(sourceUrl(url))&&preflight(url).isEmpty();
+ }
+ static String batchOutcome(String terminal,int found,int errors){
+  if(!"success".equals(terminal))return terminal;
+  return errors==0?"success":found==0?"all_failed":"partial";
+ }
+ static String runtimeCheck(String value){
+  if(value==null)return "unknown";
+  switch(value){case "pass":case "runtime_missing":case "runtime_error":case "ejs_missing":case "ejs_error":return value;default:return "unknown";}
+ }
+ static String runtimeMessage(String value){
+  switch(runtimeCheck(value)){
+   case "pass":return "QuickJS: работает\nEJS: инициализация успешна";
+   case "runtime_missing":return "QuickJS: исполняемый файл недоступен\nEJS: не проверен";
+   case "runtime_error":return "QuickJS: запуск или тест не пройден\nEJS: не проверен";
+   case "ejs_missing":return "QuickJS: работает\nEJS: модуль отсутствует";
+   case "ejs_error":return "QuickJS: работает\nEJS: тест не пройден";
+   default:return "Проверка не завершена";
+  }
+ }
  static String message(String reason){
   switch(kind(reason)){
    case "collection":return "Это канал, профиль, плейлист или подборка. Сейчас выберите ссылку на отдельное видео.";
@@ -145,7 +170,11 @@ final class SearchDiagnostics {
    case "js_runtime_missing":return "JavaScript-движок YouTube недоступен. Сохраните журнал очереди.";
    case "js_ejs_missing":return "Не удалось загрузить локальный модуль обработки YouTube (EJS). Сохраните журнал.";
    case "js_runtime_error":return "JavaScript-обработка YouTube завершилась ошибкой. Сохраните журнал.";
-   case "auth_required":return "YouTube требует вход или подтверждение доступа. Загрузка недоступна.";
+   case "auth_required":return "YouTube требует вход. Откройте видео на YouTube для проверки доступа. Загрузка в VidLode недоступна.";
+   case "bot_verification":return "YouTube требует подтвердить, что вы не бот. Загрузка в VidLode недоступна.";
+   case "age_restricted":return "YouTube требует подтверждения возраста. Загрузка в VidLode недоступна.";
+   case "members_only":return "Видео доступно только участникам канала. Загрузка в VidLode недоступна.";
+   case "youtube_skipped":return "Пропущено: YouTube уже потребовал подтвердить, что вы не бот. Другие платформы продолжают обрабатываться.";
    case "video_unavailable":return "Видео недоступно, удалено или является приватным.";
    case "geo_restricted":return "Источник сообщил о региональном ограничении доступа.";
    case "extractor_error":return "Обработчик источника не смог извлечь видео. Проверьте ссылку.";

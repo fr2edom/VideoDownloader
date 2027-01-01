@@ -45,6 +45,7 @@ final class QueueDiagnostics {
     }
     private static synchronized byte[] snapshot(Context context) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
+        output.write(("VidLode version="+BuildConfig.VERSION_NAME+" Android="+android.os.Build.VERSION.SDK_INT+"\n").getBytes(StandardCharsets.UTF_8));
         for (String name : new String[]{NAME + ".previous", NAME}) {
             File file = new File(context.getFilesDir(), name);
             if (!file.isFile()) continue;

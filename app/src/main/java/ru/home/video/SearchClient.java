@@ -22,7 +22,13 @@ final class SearchClient {
  }
  private SearchClient(){}
  static JSONObject inspect(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt) throws Exception {
-  String rejected=SearchDiagnostics.preflight(url);
+  return request(context,url,probe,deadline,cancelled,attempt,false);
+ }
+ static JSONObject diagnose(Context context,long deadline,BooleanSupplier cancelled) throws Exception {
+  return request(context,"",0,deadline,cancelled,n->{},true);
+ }
+ private static JSONObject request(Context context,String url,int probe,long deadline,BooleanSupplier cancelled,IntConsumer attempt,boolean diagnose) throws Exception {
+  String rejected=diagnose?"":SearchDiagnostics.preflight(url);
   if(!rejected.isEmpty())throw new Failure(rejected);
   while(true){
    if(cancelled.getAsBoolean())throw new Failure("cancelled");
@@ -30,7 +36,7 @@ final class SearchClient {
    if(left<=0)throw new Failure("timeout");
    if(SERIAL.tryAcquire(Math.min(100,left),TimeUnit.MILLISECONDS))break;
   }
-  Request request=new Request(context.getApplicationContext(),url,probe,cancelled,attempt);
+  Request request=new Request(context.getApplicationContext(),url,probe,cancelled,attempt,diagnose);
   try{
    MAIN.post(request::bind);
    while(true){
@@ -51,12 +57,12 @@ final class SearchClient {
  }
  private static final class Request implements ServiceConnection {
   final Context context;final String url;final int probe,id=NEXT.getAndIncrement();
-  final BooleanSupplier cancelled;final IntConsumer attempt;
+  final BooleanSupplier cancelled;final IntConsumer attempt;final boolean diagnose;
   final CountDownLatch done=new CountDownLatch(1),cleaned=new CountDownLatch(1);
   volatile boolean closed;boolean bound,finished;Messenger remote;
   volatile String result,reason="worker_exit";int servicePid;
   final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
-  Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a){context=c;url=u;probe=p;cancelled=stop;attempt=a;}
+  Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a,boolean diagnostic){context=c;url=u;probe=p;cancelled=stop;attempt=a;diagnose=diagnostic;}
   void bind(){
    if(closed||cancelled.getAsBoolean()){complete(null,"cancelled");return;}
    try{bound=context.bindService(new Intent(context,SearchService.class),this,Context.BIND_AUTO_CREATE);
@@ -67,7 +73,7 @@ final class SearchClient {
    if(closed||finished||cancelled.getAsBoolean()){complete(null,"cancelled");return;}
    remote=new Messenger(binder);
    Message msg=Message.obtain(null,SearchService.START,id,0);msg.replyTo=reply;
-   Bundle b=new Bundle();b.putString("url",url);b.putInt("probe",probe);msg.setData(b);
+   Bundle b=new Bundle();b.putString("url",url);b.putInt("probe",probe);b.putBoolean("diagnose",diagnose);msg.setData(b);
    try{remote.send(msg);}catch(RemoteException|RuntimeException e){complete(null,"worker_exit");}
   }
   @Override public void onServiceDisconnected(ComponentName name){complete(null,"worker_exit");}
@@ -82,6 +88,7 @@ final class SearchClient {
    }
    if(closed||cancelled.getAsBoolean())return true;
    if(msg.what==SearchService.ATTEMPT){try{attempt.accept(Integer.parseInt(value));}catch(RuntimeException ignored){}}
+   else if(msg.what==SearchService.RUNTIME_CHECK)QueueDiagnostics.log(context,"youtube runtime check="+SearchDiagnostics.runtimeCheck(value)+" standalone="+diagnose);
    else if(msg.what==SearchService.OK)complete(value,"extractor_error");
    else if(msg.what==SearchService.ERROR)complete(null,msg.getData().getString("reason","unknown"));
    return true;

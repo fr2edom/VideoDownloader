@@ -109,7 +109,11 @@ def extract_one(url, callback=None, budget=None):
                 reject_collection(result)
                 return result
             except Exception as e:
-                if not budget.retry(search_failure(e)):
+                reason = search_failure(e)
+                diagnostics = getattr(budget, 'youtube_diagnostics', None)
+                if diagnostics is not None:
+                    reason = diagnostics.resolve(e, reason)
+                if not budget.retry(reason):
                     raise
                 cancel_sleep(min(2, budget.attempts), callback)
                 notify_retry(callback)

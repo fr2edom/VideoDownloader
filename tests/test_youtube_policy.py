@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1] / 'app/src/main/python'))
-from youtube_policy import canonical_url, is_youtube, runtime_options, YouTubeDiagnostics
+from youtube_policy import canonical_url, is_youtube, runtime_options, YouTubeDiagnostics, runtime_selftest
 
 
 class YouTubePolicyTests(unittest.TestCase):
@@ -42,7 +42,11 @@ class YouTubePolicyTests(unittest.TestCase):
 
     def test_distinct_failure_reasons(self):
         for message, expected in (
-                ('ERROR: Sign in to confirm your age', 'auth_required'),
+                ('ERROR: Sign in to confirm your age', 'age_restricted'),
+                ("ERROR: Sign in to confirm you’re not a bot", 'bot_verification'),
+                ("ERROR: Sign in to confirm you're not a bot", 'bot_verification'),
+                ('ERROR: members-only video', 'members_only'),
+                ('ERROR: login required', 'auth_required'),
                 ('ERROR: This video is private', 'video_unavailable'),
                 ('ERROR: not available in your country', 'geo_restricted'),
                 ('ERROR: DRM-protected', 'protected'),
@@ -67,6 +71,38 @@ class YouTubePolicyTests(unittest.TestCase):
             except RuntimeError as err: raise RuntimeError('wrapped') from err
         except RuntimeError as err:
             self.assertEqual(d.resolve(err,'extractor_error'),'js_runtime_error')
+
+    def test_runtime_selftest_missing_path(self):
+        runtime_selftest.cache_clear()
+        self.assertEqual(runtime_selftest('/does-not-exist/vidlode_qjs'), 'runtime_missing')
+
+    def test_runtime_selftest_wrong_version(self):
+        runtime_selftest.cache_clear()
+        with tempfile.TemporaryDirectory() as d:
+            executable=Path(d)/'libvidlode_qjs.so'
+            executable.touch()
+            executable.chmod(0o700)
+            with patch('youtube_policy.subprocess.run') as run:
+                run.return_value.returncode=0
+                run.return_value.stdout='other version'
+                self.assertEqual(runtime_selftest(str(executable)), 'runtime_error')
+                self.assertEqual(run.call_count,1)
+
+    def test_runtime_selftest_execution_timeout(self):
+        import subprocess
+        runtime_selftest.cache_clear()
+        with tempfile.TemporaryDirectory() as d:
+            executable=Path(d)/'libvidlode_qjs.so'
+            executable.touch()
+            executable.chmod(0o700)
+            with patch('youtube_policy.subprocess.run',side_effect=subprocess.TimeoutExpired('qjs',3)):
+                self.assertEqual(runtime_selftest(str(executable)), 'runtime_error')
+
+    def test_bot_is_distinct_from_single_video_login(self):
+        d=YouTubeDiagnostics()
+        d.error("Sign in to confirm you're not a bot")
+        self.assertEqual(d.resolve(RuntimeError('unknown'),'extractor_error'),'bot_verification')
+        self.assertEqual(d.resolve(RuntimeError('unknown'),'cancelled'),'cancelled')
 
     def test_options_scoped_to_youtube(self):
         import downloader

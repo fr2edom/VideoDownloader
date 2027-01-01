@@ -30,7 +30,7 @@ test "$("$HOST" --script "$WORK/test.js")" = '{"ok":true,"n":5}'
 printf '%s\n' 'import * as os from "qjs:os"; console.log(os);' > "$WORK/blocked.js"
 if "$HOST" --script "$WORK/blocked.js"; then echo "Unexpected OS module access"; exit 1; fi
 # Verify actual pinned yt-dlp runtime discovery and locally packaged EJS scripts.
-QJS="$HOST" python - <<'PY'
+PYTHONPATH="$ROOT/app/src/main/python" QJS="$HOST" python - <<'PY'
 import os, subprocess, tempfile, pathlib, importlib.metadata, shutil
 from yt_dlp import YoutubeDL
 import yt_dlp_ejs
@@ -39,6 +39,8 @@ with YoutubeDL({'quiet': True, 'js_runtimes': {'quickjs': {'path': os.environ['Q
     info = ydl._js_runtimes['quickjs'].info
     assert info and info.supported and info.version_tuple == (0, 12, 0), info
 assert str(yt_dlp_ejs.version) == '0.9.0'
+from youtube_policy import runtime_selftest
+assert runtime_selftest(os.environ['QJS']) == 'pass', 'Application offline runtime probe failed'
 assert len(solver.core()) > 100 and len(solver.lib()) > 100
 with tempfile.NamedTemporaryFile(mode='w', suffix='.js') as script:
     script.write(solver.lib() + '''

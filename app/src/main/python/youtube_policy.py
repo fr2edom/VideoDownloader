@@ -1,6 +1,9 @@
 """Public YouTube video normalization and bounded, non-identifying diagnostics."""
 import importlib.util
 import os
+import subprocess
+import tempfile
+from functools import lru_cache
 from urllib.parse import urlsplit
 from source_policy import source, preflight
 
@@ -33,8 +36,53 @@ def runtime_options(callback):
             'remote_components': []}
 
 
+@lru_cache(maxsize=1)
+def runtime_selftest(path):
+    """Offline smoke test: execute the installed runner and initialize bundled EJS."""
+    if not path or not os.path.isabs(path) or not os.path.isfile(path) or not os.access(path, os.X_OK):
+        return 'runtime_missing'
+    def run_script(code, expected):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.js', encoding='utf-8') as script:
+            script.write(code)
+            script.flush()
+            run = subprocess.run([path, '--script', script.name], capture_output=True,
+                                 text=True, timeout=6)
+        return run.returncode == 0 and run.stdout.strip() == expected and not run.stderr
+    try:
+        version = subprocess.run([path, '--help'], capture_output=True, text=True, timeout=3)
+        if (version.returncode != 0 or 'QuickJS-ng version 0.12.0' not in version.stdout
+                or not run_script('console.log(JSON.stringify({ok:true,n:2+3}));', '{"ok":true,"n":5}')):
+            return 'runtime_error'
+    except Exception:
+        return 'runtime_error'
+    try:
+        import yt_dlp_ejs
+        import yt_dlp_ejs.yt.solver as solver
+    except ImportError:
+        return 'ejs_missing'
+    try:
+        if str(yt_dlp_ejs.version) != '0.9.0':
+            return 'ejs_error'
+        code = solver.lib() + '''
+function require(name) {
+    const result = (lib?.lib ?? lib)[name];
+    if (!result) throw new Error('Missing library');
+    return result;
+}
+if (typeof structuredClone !== 'function') {
+    function structuredClone(x) { return JSON.parse(JSON.stringify(x)); }
+}
+''' + solver.core() + '\nconsole.log(typeof jsc.default);\n'
+        return 'pass' if run_script(code, 'function') else 'ejs_error'
+    except Exception:
+        return 'ejs_error'
+
+
 _SIGNALS = (
-    ('auth_required', ("sign in to confirm", 'login required', 'sign in to view', 'authentication required', 'members-only')),
+    ('bot_verification', ("sign in to confirm you’re not a bot", "sign in to confirm you're not a bot", "sign in to confirm you are not a bot", 'confirm that you are not a bot', 'confirm that you’re not a bot', "confirm that you're not a bot")),
+    ('age_restricted', ('sign in to confirm your age', 'confirm your age', 'age-restricted', 'age restricted')),
+    ('members_only', ('members-only', 'members only', 'join this channel to get access')),
+    ('auth_required', ('sign in to confirm', 'login required', 'sign in to view', 'authentication required', 'sign in to access')),
     ('geo_restricted', ('not available in your country', 'not available in your region', 'geo-restricted')),
     ('video_unavailable', ('private video', 'video is private', 'video unavailable', 'video has been removed', 'video is unavailable')),
     ('protected', ('drm protected', 'drm-protected', 'drm protection')),
@@ -86,7 +134,7 @@ class YouTubeDiagnostics:
         # Do not mask network, timeout, invalid-link or cancellation reasons.
         if base not in ('extractor_error', 'extractor_metadata', 'permanent', 'no_formats', 'incompatible_formats', 'unknown'):
             return base
-        for reason, _ in _SIGNALS[:4]:
+        for reason, _ in _SIGNALS[:-3]:
             if reason in self.signals:
                 return reason
         if base == 'permanent':

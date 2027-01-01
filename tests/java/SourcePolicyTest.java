@@ -24,10 +24,23 @@ public final class SourcePolicyTest {
   eq("legacy label","VK Видео",SearchDiagnostics.sourceName("vkvideo.ru"));
   eq("shorts route","shorts",SearchDiagnostics.routeUrl("https://youtube.com/shorts/AbCdEf123_-"));
   eq("short link route","share",SearchDiagnostics.routeUrl("https://youtu.be/AbCdEf123_-"));
-  for(String kind:new String[]{"js_runtime_missing","js_ejs_missing","js_runtime_error","auth_required","video_unavailable","geo_restricted"}){
+  for(String kind:new String[]{"js_runtime_missing","js_ejs_missing","js_runtime_error","auth_required","bot_verification","age_restricted","members_only","youtube_skipped","video_unavailable","geo_restricted"}){
    eq("bounded reason",kind,SearchDiagnostics.kind(kind));
    eq("specific localized message",false,SearchDiagnostics.message(kind).equals(SearchDiagnostics.message("extractor_error")));
   }
+  eq("bot verification restricted",true,SearchDiagnostics.accessRestricted("bot_verification"));
+  eq("age restriction distinct",true,SearchDiagnostics.accessRestricted("age_restricted"));
+  eq("timeout retryable",false,SearchDiagnostics.accessRestricted("timeout"));
+  eq("blocked YouTube skipped",true,SearchDiagnostics.skipYouTubeAfterVerification(true,"https://youtu.be/AbCdEf123_-"));
+  eq("ordinary YouTube searched",false,SearchDiagnostics.skipYouTubeAfterVerification(false,"https://youtu.be/AbCdEf123_-"));
+  eq("VK continues",false,SearchDiagnostics.skipYouTubeAfterVerification(true,"https://vkvideo.ru/video-1_2"));
+  eq("collection preflight preserved",false,SearchDiagnostics.skipYouTubeAfterVerification(true,"https://youtube.com/playlist?list=PLabc"));
+  eq("all failed", "all_failed",SearchDiagnostics.batchOutcome("success",0,8));
+  eq("partial outcome","partial",SearchDiagnostics.batchOutcome("success",4,4));
+  eq("success outcome","success",SearchDiagnostics.batchOutcome("success",8,0));
+  eq("cancellation preserved","cancelled",SearchDiagnostics.batchOutcome("cancelled",4,0));
+  eq("runtime pass","pass",SearchDiagnostics.runtimeCheck("pass"));
+  eq("runtime unknown sanitized","unknown",SearchDiagnostics.runtimeCheck("https://example.com/token"));
   System.out.println("Source policy: "+passed+" checks passed");
  }
 }
