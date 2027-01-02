@@ -127,9 +127,14 @@ final class SearchDiagnostics {
     ||(u.getPort()!=-1&&u.getPort()!=443)||u.getRawFragment()!=null)return false;
   String h=u.getHost().toLowerCase(Locale.ROOT),p=u.getRawPath();
   if(h.length()>253||!h.matches("(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")||!"other".equals(source(h)))return false;
-  for(String blocked:new String[]{"youtube.com","youtu.be","youtube-nocookie.com","googlevideo.com","ytimg.com","dailymotion.com","dai.ly","dmcdn.net"})
-   if(host(h,blocked))return false;
-  return p!=null&&p.toLowerCase(Locale.ROOT).endsWith(".mp4");
+  for(String blocked:new String[]{"youtube.com","youtu.be","youtube-nocookie.com","googlevideo.com","ytimg.com","dailymotion.com","dai.ly","dmcdn.net","vk.ru","vk.com","vkvideo.ru","ok.ru","rutube.ru","vimeo.com","tiktok.com"})
+   if(host(h,blocked)||h.startsWith(blocked+".")||h.contains("."+blocked+"."))return false;
+  if(h.matches(".*\\.(local|localhost|internal|onion|invalid|test|example|home)"))return false;
+  if(p==null)return false;
+  p=p.toLowerCase(Locale.ROOT);
+  if(p.endsWith(".mp4"))return true;
+  String clean=p.replaceAll("/+$",""),leaf=clean.substring(clean.lastIndexOf('/')+1);
+  return !leaf.isEmpty()&&!leaf.contains(".")&&!leaf.contains("%2e");
  }
  static String sourceUrl(String value){URI u=parse(value);return directUrl(value)?"http-direct":u==null?"other":source(u.getHost());}
  static String routeUrl(String value){return directUrl(value)?"direct-file":route(parse(value));}

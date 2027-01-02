@@ -54,7 +54,7 @@ class HttpTest(unittest.TestCase):
         self.requests=[]
         self.responses=[]
         @contextmanager
-        def fake(url,method,headers=None):
+        def fake(url,method,headers=None,allow_redirect=True):
             self.requests.append((url,method,headers or {}))
             yield self.responses.pop(0)
         self.start=patch.object(http,"_open",fake)
@@ -81,12 +81,54 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(response.reads,0)
         self.assertEqual(self.requests,[(URL,"HEAD",{})])
 
+    def test_extensionless_filename_and_binary_type(self):
+        target="https://media.example.org/download/12345"
+        response=Response(200,size=len(PAYLOAD),content_type="application/octet-stream")
+        response.headers["Content-Disposition"]="attachment; filename*=UTF-8''%D0%A2%D0%B5%D1%81%D1%82.mp4"
+        self.responses=[response]
+        info=json.loads(dispatch.inspect(target,self.cb))
+        self.assertEqual(info["title"],"Тест")
+        self.assertEqual(info["formats"][0]["size"],len(PAYLOAD))
+        self.assertEqual(response.reads,0)
+        self.responses=[response,Response(200,PAYLOAD,content_type="application/octet-stream")]
+        file=Path(dispatch.download(target,http._format(),str(self.root),self.cb,live_rate=True))
+        self.assertEqual(file.read_bytes(),PAYLOAD)
+
+    def test_extensionless_mp4_mime(self):
+        self.responses=[head()]
+        self.assertEqual(json.loads(dispatch.inspect("https://media.example.org/load/123",self.cb))["title"],"123")
+
+    def test_extensionless_non_mp4_rejected(self):
+        for mime in ("text/html","application/json","application/octet-stream","video/webm"):
+            self.responses=[Response(200,size=100,content_type=mime)]
+            with self.assertRaisesRegex(http.DirectError,"incompatible_formats"):
+                dispatch.inspect("https://media.example.org/load/123",self.cb)
+
+    def test_metadata_get_fallback_without_body_read(self):
+        for status in (405,501):
+            response=Response(206,size=12,range_header=f"bytes 0-11/{len(PAYLOAD)}")
+            self.responses=[Response(status),response]
+            info=json.loads(dispatch.inspect(URL,self.cb))
+            self.assertEqual(info["formats"][0]["size"],len(PAYLOAD))
+            self.assertEqual(response.reads,0)
+            self.assertEqual(self.requests[-1],(URL,"GET",{"Range":"bytes=0-11"}))
+        response=Response(200,size=len(PAYLOAD))
+        self.responses=[Response(405),response]
+        self.assertEqual(json.loads(dispatch.inspect(URL,self.cb))["formats"][0]["size"],len(PAYLOAD))
+        self.assertEqual(response.reads,0)
+
+    def test_metadata_get_wrong_range_rejected(self):
+        self.responses=[Response(405),Response(206,size=12,range_header="bytes 1-12/100")]
+        with self.assertRaises(http.DirectError):dispatch.inspect(URL,self.cb)
+
     def test_complete(self):
         self.responses=[head(),Response(200,PAYLOAD)]
         file=self.transfer()
         self.assertEqual(file.read_bytes(),PAYLOAD)
-        self.cb.engineSelected.assert_called_once_with("http-direct","1.0.0")
+        self.cb.engineSelected.assert_called_once_with("http-direct","1.0.1")
         self.cb.streamFinished.assert_called_once_with(0,len(PAYLOAD))
+        self.cb.directStart.assert_called_once_with(0,len(PAYLOAD))
+        self.cb.directBytes.assert_called_once_with(len(PAYLOAD))
         self.assertFalse((self.root/"direct.mp4.part").exists())
         self.assertEqual(self.requests[1],(URL,"GET",{}))
 
@@ -96,6 +138,7 @@ class HttpTest(unittest.TestCase):
         self.responses=[head(),Response(206,PAYLOAD[count:],range_header=f"bytes {count}-{len(PAYLOAD)-1}/{len(PAYLOAD)}")]
         self.assertEqual(self.transfer().read_bytes(),PAYLOAD)
         self.assertEqual(self.requests[1][2],{"Range":f"bytes={count}-","If-Range":ETAG})
+        self.cb.directStart.assert_called_once_with(count,len(PAYLOAD))
 
     def test_range_wrong_start_preserves_partial(self):
         count=http.CHUNK
@@ -117,6 +160,7 @@ class HttpTest(unittest.TestCase):
         self.responses=[head(),Response(200,PAYLOAD)]
         self.assertEqual(self.transfer().read_bytes(),PAYLOAD)
         self.assertIn("Range",self.requests[1][2])
+        self.assertEqual([x.args for x in self.cb.directStart.call_args_list],[(http.CHUNK,len(PAYLOAD)),(0,len(PAYLOAD))])
 
     def test_changed_representation_never_appends(self):
         self.seed(http.CHUNK)
@@ -147,7 +191,9 @@ class HttpTest(unittest.TestCase):
         def cancel_on_pace(*args):self.cb.cancelled.return_value=True;raise RuntimeError("Загрузка отменена")
         with patch.object(http.LiveRate,"pace",side_effect=cancel_on_pace):
             with self.assertRaises(http.DirectError):self.transfer()
-        self.assertGreater((self.root/"direct.mp4.part").stat().st_size,0)
+        count=(self.root/"direct.mp4.part").stat().st_size
+        self.assertGreater(count,0)
+        self.cb.directBytes.assert_called_once_with(count)
         self.assertFalse((self.root/"direct.mp4").exists())
 
     def test_completed_file_reused_with_validator(self):
@@ -188,6 +234,69 @@ class HttpTest(unittest.TestCase):
         with patch.object(dispatch._ENGINE,"inspect") as other:
             with self.assertRaises(http.DirectError):dispatch.inspect(URL,self.cb)
             other.assert_not_called()
+
+
+class RedirectTest(unittest.TestCase):
+    def setUp(self):
+        self.requests=[]
+        self.responses=[]
+        @contextmanager
+        def fake(url,method,headers=None):
+            self.requests.append((url,method,headers or {}))
+            yield self.responses.pop(0)
+        patcher=patch.object(http,"_request_once",fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def redirect(self,location):
+        response=Response(302)
+        response.headers["Location"]=location
+        return response
+
+    def test_relative_and_cross_host_redirects(self):
+        self.responses=[self.redirect("/download/123"),self.redirect("https://cdn.example.org/file.mp4"),head()]
+        info=json.loads(http.inspect(URL))
+        self.assertEqual(info["title"],"file")
+        self.assertEqual(len(self.requests),3)
+
+    def test_unsafe_targets_never_contacted(self):
+        for target in ("http://media.example.org/file.mp4","https://127.0.0.1/file.mp4",
+                       "https://server.local/file.mp4","https://googlevideo.com/file.mp4","https://user@media.example.org/file.mp4"):
+            self.responses=[self.redirect(target)]
+            self.requests.clear()
+            with self.assertRaises(http.DirectError):http.inspect(URL)
+            self.assertEqual(len(self.requests),1)
+
+    def test_redirect_loop_and_limit(self):
+        self.responses=[self.redirect(URL)]
+        with self.assertRaises(http.DirectError):http.inspect(URL)
+        self.assertEqual(len(self.requests),1)
+        self.requests.clear()
+        self.responses=[self.redirect("/file"+str(i)+".mp4") for i in range(4)]
+        with self.assertRaises(http.DirectError):http.inspect(URL)
+        self.assertEqual(len(self.requests),4)
+
+    def test_no_transfer_redirect_or_if_range_forwarding(self):
+        self.responses=[self.redirect("https://cdn.example.org/file.mp4")]
+        with self.assertRaises(http.DirectError):
+            with http._open(URL,"GET",{"Range":"bytes=64-","If-Range":ETAG},allow_redirect=False):pass
+        self.assertEqual(len(self.requests),1)
+
+    def test_redirected_transfer_binds_destination(self):
+        cb=Mock();cb.cancelled.return_value=False;cb.rateBytes.return_value=0
+        target="https://cdn.example.org/file.mp4"
+        with tempfile.TemporaryDirectory() as root:
+            self.responses=[self.redirect(target),head(),Response(200,PAYLOAD)]
+            file=Path(http.download(URL,http._format(),root,cb,live_rate=True))
+            self.assertEqual(file.read_bytes(),PAYLOAD)
+            self.assertEqual(self.requests[-1],(target,"GET",{}))
+            saved=json.loads((Path(root)/"direct-meta.json").read_text())
+            self.assertEqual(saved["target"],http._digest(target))
+            self.assertNotIn("TEST_ONLY_123",json.dumps(saved))
+            other="https://other.example.org/file.mp4"
+            self.responses=[self.redirect(other),head(),Response(200,NEW)]
+            self.assertEqual(Path(http.download(URL,http._format(),root,cb,live_rate=True)).read_bytes(),NEW)
+            self.assertEqual(self.requests[-1],(other,"GET",{}))
 
 
 class DirectPolicyTest(unittest.TestCase):

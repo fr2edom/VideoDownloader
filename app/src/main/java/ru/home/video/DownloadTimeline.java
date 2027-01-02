@@ -58,8 +58,8 @@ final class DownloadTimeline {
   long r=Double.isFinite(rate)?Math.max(0,(long)rate):0;
   if(!points.isEmpty()){
    Point last=points.get(points.size()-1);now=Math.max(now,last.time);
-   if(!force&&now-last.time<interval)return;
-   if(now==last.time){points.set(points.size()-1,new Point(now,r));return;}
+   if(!force&&now-last.time<interval&&!(last.rate==0&&r>0))return;
+   if(now==last.time&&!(force&&last.rate>0&&r==0)){points.set(points.size()-1,new Point(now,r));return;}
   }
   if(points.size()>=MAX_POINTS){
    ArrayList<Point> reduced=new ArrayList<>();for(int i=0;i<points.size();i+=2)reduced.add(points.get(i));

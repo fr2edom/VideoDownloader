@@ -451,6 +451,8 @@ public class DownloadService extends Service {
   }
   public void configure(boolean paired,long video,long audio){this.paired=paired;w.stats.configure(paired,video,audio);checkpoint(true);}
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
+  public void directStart(long offset,long size){paired=false;w.stats.directStart(offset,size);checkpoint(true);}
+  public void directBytes(long bytes){w.stats.directBytes(bytes);checkpoint(true);}
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
   public void retry(){if(w.cancelled)return;w.stats.retry();w.stats.event(System.currentTimeMillis(),"Повторная попытка скачивания");w.beat("retry");checkpoint(true);}
   public void failureKind(String kind){if(w.cancelled)w.failureKind="cancelled";else if("source_deferred".equals(kind)||"source_removed".equals(kind)){w.failureKind="permanent";w.failure=SearchDiagnostics.message(kind);}else if("transient".equals(kind)||"permanent".equals(kind))w.failureKind=kind;}

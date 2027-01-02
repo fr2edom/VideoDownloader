@@ -45,6 +45,16 @@ final class DownloadMetrics {
         if(index<0||index>1)return;
         previous[index]=-1; speed=0; eta=-1;
     }
+    synchronized void directStart(long offset,long size) {
+        if(!running||offset<0||size<=0||offset>size)return;
+        // Reconcile a verified staged prefix with the last persisted checkpoint.
+        observed=Math.max(offset,observed+Math.max(0,offset-loaded[0]));
+        configured=true;split=false;loaded[0]=previous[0]=offset;total[0]=size;
+        loaded[1]=total[1]=0;previous[1]=-1;speed=0;eta=-1;
+    }
+    synchronized void directBytes(long bytes) {
+        if(running&&previous[0]>=0&&bytes>=previous[0]&&bytes<=total[0])updateBytes(0,bytes);
+    }
     private void updateBytes(int index,long bytes) {
         bytes=Math.max(0,bytes);
         if(previous[index]>=0 && bytes>previous[index]) observed+=bytes-previous[index];

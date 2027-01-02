@@ -14,6 +14,11 @@ public final class SourcePolicyTest {
    if(row.startsWith("#")||row.isEmpty())continue;
    String[] fields=row.split("\t",-1);
    String url=fields[0],source=fields[1],reason=fields[2].equals("-")?"":fields[2];
+   // Legacy extractor recognition is unchanged; these two unknown hosts
+   // are now direct HTTPS metadata candidates, not claimed video sources.
+   if(url.equals("https://example.org/video/123456")||url.equals("https://fakevimeo.com/123456")){
+    source="http-direct";reason="";
+   }
    eq(url+" source",source,SearchDiagnostics.sourceUrl(url));
    eq(url+" preflight",reason,SearchDiagnostics.preflight(url));
    String operation="invalid".equals(reason)?reason:"youtube".equals(source)?"source_deferred":"dailymotion".equals(source)?"source_removed":reason;

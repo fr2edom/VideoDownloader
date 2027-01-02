@@ -22,3 +22,14 @@ https://vk.com/movie.mp4	no
 https://example.org/movie%2Emp4	no
 https://example.org/bad%zz.mp4	no
 https://example.org/a b.mp4	no
+https://media.example.org/download/12345	yes
+https://media.example.org/download/abc/?token=sample	yes
+https://example.org/video/123456	yes
+https://fakevimeo.com/123456	yes
+https://youtube.com.example.org/watch?v=AbCdEf123_-	no
+https://dai.ly.example.org/x123abc	no
+https://media.example.org/	no
+https://server.local/movie.mp4	no
+https://media.example.org/watch.php?id=1	no
+https://video.tiktok.com/1234	no
+https://other.example/SECRET	no

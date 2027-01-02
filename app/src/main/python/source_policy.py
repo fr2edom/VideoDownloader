@@ -127,8 +127,15 @@ def direct_link(url):
                 and p.username is None and p.password is None and not p.fragment
                 and "#" not in url and len(h)<=253 and HOST.fullmatch(h) is not None
                 and source(h)=="other" and not any(h==x or h.endswith("."+x) for x in BLOCKED)
-                and p.path.lower().endswith(".mp4"))
+                and not any(h==x or h.endswith("."+x) or h.startswith(x+".") or ("."+x+".") in h
+                            for x in ("vk.ru","vk.com","vkvideo.ru","ok.ru","rutube.ru","vimeo.com","tiktok.com", *BLOCKED))
+                and h.rsplit(".",1)[-1] not in ("local","localhost","internal","onion","invalid","test","example","home")
+                and _direct_path(p.path))
     except ValueError:
         return False
 
 
+
+def _direct_path(path):
+    leaf = path.rstrip("/").rsplit("/",1)[-1].lower()
+    return path.lower().endswith(".mp4") or bool(leaf and "." not in leaf and "%2e" not in leaf)
