@@ -46,6 +46,36 @@ public class MainActivity extends Activity {
   }
   if(searchCancelled(generation))throw new SearchClient.Failure("cancelled");
  }
+ /** The engine center shares the existing search gate; it never creates jobs. */
+ boolean startEngineProbe(String link,java.util.function.BooleanSupplier stopped,java.util.function.BiConsumer<String,Integer> completed){
+  if(busy||isFinishing()||isDestroyed())return false;
+  setBusy(true);final int generation=beginSearch(false,1);
+  final long deadline=SearchGate.deadline(android.os.SystemClock.elapsedRealtime(),link);
+  java.util.function.BooleanSupplier cancelled=()->stopped.getAsBoolean()||searchCancelled(generation);
+  new Thread(()->{
+   String reason="extractor_error";int count=0;
+   try{
+    long until=Math.min(deadline,android.os.SystemClock.elapsedRealtime()+SearchGate.DRAIN_MS);
+    while(DownloadService.active){
+     if(cancelled.getAsBoolean())throw new SearchClient.Failure("cancelled");
+     if(android.os.SystemClock.elapsedRealtime()>=until)throw new SearchClient.Failure("queue_busy");
+     Thread.sleep(100);
+    }
+    if(cancelled.getAsBoolean())throw new SearchClient.Failure("cancelled");
+    JSONObject info=SearchClient.inspect(this,link,0,deadline,cancelled,n->{});
+    count=info.getJSONArray("formats").length();
+    reason=count>0?"success":"no_formats";
+   }catch(Exception e){reason=searchReason(e);}
+   final String outcome=cancelled.getAsBoolean()?"cancelled":reason;
+   final int formats=count;
+   runOnUiThread(()->{
+    if(!searchGate.owns(generation))return;
+    try{setBusy(false);}finally{finishSearch(generation,outcome);}
+    if(!isFinishing()&&!isDestroyed())completed.accept(stopped.getAsBoolean()?"cancelled":outcome,formats);
+   });
+  },"VidLode-engine-probe").start();
+  return true;
+ }
  private String searchReason(Exception error){return error instanceof SearchClient.Failure?((SearchClient.Failure)error).reason:"extractor_error";}
  @Override public void onCreate(Bundle b){CrashDiagnostics.install(this);super.onCreate(b); CacheManager.get(this); if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1);
  buildAddScreen();
