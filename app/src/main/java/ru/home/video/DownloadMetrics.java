@@ -13,8 +13,8 @@ final class DownloadMetrics {
     synchronized void engineSelected(String id,String version,long wall){
         EngineTrace prior=engine;
         engine=engine.observe(id,version);
-        if(engine.selected&&(!prior.selected||!prior.last.equals(engine.last)))
-            timeline.event(wall,"Движок: yt-dlp "+(engine.last.isEmpty()?"версия неизвестна":engine.last));
+        if(engine.selected&&(!prior.selected||!prior.lastId.equals(engine.lastId)||!prior.last.equals(engine.last)))
+            timeline.event(wall,"Движок: "+engine.lastId+" "+(engine.last.isEmpty()?"версия неизвестна":engine.last));
     }
     synchronized void initializeTimeline(long now,boolean fresh,boolean paused){timeline.initialize(now,fresh,paused);}
     synchronized void recoverTimeline(long now){timeline.recover(now);}

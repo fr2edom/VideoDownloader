@@ -109,3 +109,26 @@ def operation_preflight(url):
     if provider == 'dailymotion':
         return 'source_removed'
     return reason
+
+
+BLOCKED = ("youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com",
+           "ytimg.com", "dailymotion.com", "dai.ly", "dmcdn.net")
+HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.I)
+
+
+def direct_link(url):
+    try:
+        if (not isinstance(url, str) or len(url)>4096 or
+                any(ord(c)<33 or ord(c)>126 or c in '\\\\<>"{}|^`' for c in url) or re.search(r"%(?![0-9A-Fa-f]{2})",url)):
+            return False
+        p = urlsplit(url)
+        h = p.hostname or ""
+        return (p.scheme.lower()=="https" and p.port in (None,443)
+                and p.username is None and p.password is None and not p.fragment
+                and "#" not in url and len(h)<=253 and HOST.fullmatch(h) is not None
+                and source(h)=="other" and not any(h==x or h.endswith("."+x) for x in BLOCKED)
+                and p.path.lower().endswith(".mp4"))
+    except ValueError:
+        return False
+
+

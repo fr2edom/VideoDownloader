@@ -30,6 +30,7 @@ public class MediaSpecTest {
   check(!MediaSpec.hlsMime("video/hevc"));check(!MediaSpec.hlsMime("audio/opus"));check(!MediaSpec.hlsMime(null));
   check(MediaSpec.hlsTrackCounts("av",1,1));check(MediaSpec.hlsTrackCounts("video",1,0));check(MediaSpec.hlsTrackCounts("audio",0,1));
   check(!MediaSpec.hlsTrackCounts("av",1,0));check(!MediaSpec.hlsTrackCounts("av",2,1));check(!MediaSpec.hlsTrackCounts("audio",1,1));check(!MediaSpec.hlsTrackCounts("video",0,0));
+  MediaSpec direct=new MediaSpec("mp4","direct");check(direct.accepts(true,true));check(direct.accepts(true,false));check(!direct.accepts(false,true));check(!direct.accepts(false,false));rejects("webm","direct");
   System.out.println("MediaSpecTest: "+count+" assertions passed");
  }
 }

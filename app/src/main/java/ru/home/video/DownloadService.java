@@ -457,7 +457,7 @@ public class DownloadService extends Service {
   public long rateBytes(){return w.rateBytes();}
   public void rateHeartbeat(){if(!w.cancelled){w.beat("rate_wait");checkpoint(false);}}
   public boolean cancelled(){return w.cancelled;}
-  public void attempt(int n){if(w.cancelled)return;w.beat("formats");w.detail="Получение форматов: попытка "+n+" из 6";logWorker(w,"extract attempt "+n);}
+  public void attempt(int n){if(w.cancelled)return;w.beat("formats");w.detail=SearchDiagnostics.directUrl(w.job.url)?"Проверка прямого файла":"Получение форматов: попытка "+n+" из 6";logWorker(w,"extract attempt "+n);}
   public void report(int n,double speed,int eta,long bytes,long total,String stage){
    if(w.cancelled)return;long now=SystemClock.elapsedRealtime();w.beat("transfer");
    w.stats.sample(paired&&"Звук".equals(stage)?1:0,bytes,total,speed,eta,now);checkpoint(false);
@@ -572,6 +572,14 @@ public class DownloadService extends Service {
   android.media.MediaExtractor e=new android.media.MediaExtractor();
   try{e.setDataSource(f.getAbsolutePath());boolean video=false,audio=false;String vm=null,am=null;
    for(int i=0;i<e.getTrackCount();i++){String mime=e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);if(mime!=null){if(mime.startsWith("video/")){video=true;vm=mime;}if(mime.startsWith("audio/")){audio=true;am=mime;}}}
+   if("direct".equals(spec.kind)){
+    if(e.getDrmInitData()!=null)throw new IOException("Прямой файл содержит DRM-метаданные");
+    for(int i=0;i<e.getTrackCount();i++){
+     e.selectTrack(i);
+     if((e.getSampleFlags()&android.media.MediaExtractor.SAMPLE_FLAG_ENCRYPTED)!=0&&e.getSampleTrackIndex()>=0)throw new IOException("Защищённая дорожка");
+     e.unselectTrack(i);
+    }
+   }
    if(!spec.accepts(video,audio)||(webmPair&&(e.getTrackCount()!=2||!MediaSpec.webmPair(vm,am))))throw new IOException("Дорожки не соответствуют выбранному формату");
   }finally{e.release();}
  }
@@ -599,7 +607,10 @@ public class DownloadService extends Service {
    org.json.JSONArray selection=new org.json.JSONArray(j.format);
    MediaSpec spec;
    boolean webmPair=selection.length()==4&&!selection.isNull(1)&&"webm".equals(selection.optString(2))&&"av".equals(selection.optString(3));
-   if(selection.length()==2)spec=MediaSpec.legacy();
+   if("direct".equals(selection.optString(3))){
+    if(selection.length()!=4||!"http-direct".equals(selection.optString(0))||!selection.isNull(1)||!"mp4".equals(selection.optString(2))||!SearchDiagnostics.directUrl(j.url)||!j.subtitle.isEmpty())throw new IOException("Некорректный прямой MP4");
+    spec=new MediaSpec("mp4","direct");
+   }else if(selection.length()==2)spec=MediaSpec.legacy();
    else if(selection.length()==4&&(selection.isNull(1)||webmPair))spec=new MediaSpec(selection.getString(2),selection.getString(3));
    else if(selection.length()==5&&selection.isNull(1)&&"hls-remux".equals(selection.optString(4))&&MediaSpec.hlsOutput(selection.optString(2),selection.optString(3)))spec=new MediaSpec(selection.getString(2),selection.getString(3));
    else throw new IOException("Некорректный формат задания");

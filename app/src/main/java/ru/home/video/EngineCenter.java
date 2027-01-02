@@ -33,7 +33,7 @@ final class EngineCenter {
  private final LinkedHashMap<String,EngineProbeResult> results;
  private boolean loading,exporting,probing,checkingUpdate;
  private volatile boolean cancelled,closed;
- private String inventory="",installed="";
+ private String inventory="",installed="",installedDirect="";
  private EngineReleaseChannel channel;
 
  private EngineCenter(MainActivity activity){
@@ -55,7 +55,7 @@ final class EngineCenter {
   link=new EditText(a);link.setTextSize(15);link.setSingleLine(true);link.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
   link.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
   link.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4096)});link.setSaveEnabled(false);
-  link.setHint("HTTPS-ссылка на видео");sources.addView(link,new LinearLayout.LayoutParams(-1,-2));
+  link.setHint("HTTPS-ссылка на видео или прямой MP4");sources.addView(link,new LinearLayout.LayoutParams(-1,-2));
   probe=BrandUi.button(a,"Проверить ссылку",R.drawable.ui_search,true);
   stop=BrandUi.button(a,"Отменить",R.drawable.ui_close,false);sources.addView(BrandUi.actions(a,probe,stop));
   paste=BrandUi.button(a,"Вставить ссылку",R.drawable.ui_clipboard,false);
@@ -117,36 +117,42 @@ final class EngineCenter {
   if(loading||probing||checkingUpdate||exporting||!visible())return;
   loading=true;controls();versionView.setText("Получение локальных сведений…");
   new Thread(()->{
-   String details,localVersion="";
+   String details,localVersion="",localDirect="";
    try{
     JSONObject info=new JSONObject(Python.getInstance().getModule("engine_dispatcher").callAttr("runtime_info").toString());
     JSONArray engines=info.getJSONArray("engines");
     JSONObject engine=engines.getJSONObject(0);
-    if(!"yt-dlp".equals(info.getString("selected_engine"))||!"yt-dlp".equals(engine.getString("id"))||engines.length()!=1)
+    if(!"yt-dlp".equals(info.getString("selected_engine"))||!"yt-dlp".equals(engine.getString("id"))||engines.length()!=2)
      throw new IllegalStateException("unknown registry");
+    JSONObject direct=engines.getJSONObject(1);
+    if(!"http-direct".equals(direct.optString("id")))throw new IllegalStateException("unknown direct registry");
+    boolean directLoaded="loaded".equals(direct.optString("status"));
+    if(directLoaded)localDirect=version(direct.optString("version"));
     boolean loaded="loaded".equals(engine.optString("status"));
     String status=loaded?"Модуль загружен":"Модуль недоступен";
     if(loaded)localVersion=version(engine.optString("version"));
-    details="Выбранный движок: yt-dlp\nСостояние: "+status
+    details="Основной движок: yt-dlp (видеоплощадки)\nСостояние: "+status
       +"\nyt-dlp: "+version(engine.optString("version"))
       +"\nPython: "+version(info.optString("python_version"))
       +"\nyt-dlp-ejs: "+version(info.optString("ejs_version"))
       +"\nFFmpeg: не интегрирован в VidLode\nFFprobe: не интегрирован в VidLode"
-      +bundleSummary(loaded,engine.optString("version"),info.optString("ejs_version"));
+      +bundleSummary(loaded,engine.optString("version"),info.optString("ejs_version"))
+      +"\n\nHTTP Direct: "+(directLoaded?"Модуль загружен":"Модуль недоступен")+"\nВерсия HTTP Direct: "+version(direct.optString("version"))
+      +"\nАвтовыбор для разрешённых прямых HTTPS MP4 без перенаправлений. HLS/DASH — отдельные движки не интегрированы. Доступность файла проверяется отдельно.";
    }catch(Exception e){
     details="Выбранный движок: yt-dlp\nСостояние: не удалось получить данные\nВерсии: нет проверенных данных"+bundleSummary(false,"","");
    }
-   final String shown=details+"\nПроверено локально: "+now(),actual=localVersion;
+   final String shown=details+"\nПроверено локально: "+now(),actual=localVersion,actualDirect=localDirect;
    a.runOnUiThread(()->{
     loading=false;if(!visible())return;
-    installed=actual;inventory=shown;versionView.setText(shown);renderUpdate();controls();
+    installed=actual;installedDirect=actualDirect;inventory=shown;versionView.setText(shown);renderUpdate();controls();
    });
   },"VidLode-engine-info").start();
  }
  private static String date(long at){return new SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(new Date(at));}
  private static String duration(long ms){return String.format(Locale.getDefault(),"%.2f с",ms/1000.0);}
  private String resultText(EngineProbeResult r){
-  return EngineCheckPolicy.probeStatus(r.reason,r.formats)+"\nДвижок: yt-dlp "+version(r.version)
+  return EngineCheckPolicy.probeStatus(r.reason,r.formats)+"\nДвижок: "+("Прямой HTTPS (MP4)".equals(r.label)?"http-direct":"yt-dlp")+" "+version(r.version)
     +"\nВремя результата: "+date(r.time)+"\nДлительность проверки: "+duration(r.elapsed);
  }
  private String sourceReport(){
@@ -200,7 +206,7 @@ final class EngineCenter {
  private void probe(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
   final long startedAt=SystemClock.elapsedRealtime();
-  final String url=link.getText().toString().trim(),label=EngineCheckPolicy.sourceLabel(url),engineVersion=installed;
+  final String url=link.getText().toString().trim(),label=EngineCheckPolicy.sourceLabel(url),engineVersion=SearchDiagnostics.directUrl(url)?installedDirect:installed;
   String rejected=SearchDiagnostics.operationPreflight(url);
   if(!rejected.isEmpty()){recordProbe(label,rejected,0,engineVersion,startedAt);return;}
   if(engineVersion.isEmpty()||"Нет проверенных данных".equals(engineVersion)){

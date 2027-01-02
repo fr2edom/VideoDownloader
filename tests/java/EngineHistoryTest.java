@@ -17,6 +17,14 @@ public final class EngineHistoryTest {
   eq(false,EngineTrace.decode("1;0;2026.12.12;2026.12.12;0;0").selected);
   eq(true,new EngineTrace().legacy().observe("yt-dlp","2026.12.12").partial);
   eq(false,new EngineTrace().observe("unknown","2026.12.12").selected);
+  EngineTrace previous=EngineTrace.decode("1;1;2026.12.12;2026.12.12;0;0");eq("yt-dlp",previous.lastId);eq("2026.12.12",previous.last);
+  EngineTrace direct=new EngineTrace().observe("http-direct","1.0.0");
+  eq("http-direct",direct.firstId);eq("http-direct",direct.lastId);eq("1.0.0",direct.last);
+  direct=EngineTrace.decode(direct.encode());eq("http-direct",direct.lastId);
+  EngineTrace mixed=previous.observe("http-direct","1.0.0");eq(true,mixed.changed);eq("yt-dlp",mixed.firstId);eq("http-direct",EngineTrace.decode(mixed.encode()).lastId);
+  eq(false,EngineTrace.decode("2;1;yt-dlp;2026.12.12;secret;1.0.0;1;0").selected);
+  eq("Прямой HTTPS (MP4)",EngineCheckPolicy.sourceLabel("https://media.example.org/clip.mp4"));
+  check(EngineProbeResult.create("Прямой HTTPS (MP4)","success",1,"1.0.0",1000,100)!=null);
   DownloadMetrics old=DownloadMetrics.decode("1|1|0|100|0|200|0|300|50|10.0|2|5|10");
   eq(false,old.engineTrace().selected);old.markPriorEngineSessions();eq(true,old.engineTrace().partial);
   old.engineSelected("yt-dlp","2026.12.12",2000);eq(true,old.engineTrace().selected);

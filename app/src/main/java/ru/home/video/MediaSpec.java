@@ -30,7 +30,7 @@ final class MediaSpec {
  final String extension,kind,mime;
  MediaSpec(String extension,String kind){
   this.extension=extension;this.kind=kind;
-  if(!"av".equals(kind)&&!"video".equals(kind)&&!"audio".equals(kind))throw new IllegalArgumentException("Тип медиа");
+  if(!"av".equals(kind)&&!"video".equals(kind)&&!"audio".equals(kind)&&!("direct".equals(kind)&&"mp4".equals(extension)))throw new IllegalArgumentException("Тип медиа");
   mime=("audio".equals(kind)?AUDIO:VIDEO).get(extension);
   if(mime==null)throw new IllegalArgumentException("Контейнер");
  }
@@ -52,7 +52,7 @@ final class MediaSpec {
     &&("audio/vorbis".equals(audioMime)||"audio/opus".equals(audioMime));
  }
  boolean accepts(boolean video,boolean audio){
-  if("av".equals(kind))return video&&audio;if("video".equals(kind))return video&&!audio;return !video&&audio;
+  if("direct".equals(kind))return video;if("av".equals(kind))return video&&audio;if("video".equals(kind))return video&&!audio;return !video&&audio;
  }
  boolean matchesName(String name){return name.toLowerCase(Locale.ROOT).endsWith("."+extension);}
  String outputName(String title){

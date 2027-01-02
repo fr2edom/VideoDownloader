@@ -20,6 +20,15 @@ public final class SourcePolicyTest {
    eq(url+" operation preflight",operation,SearchDiagnostics.operationPreflight(url));
    eq(url+" share",!reason.equals("invalid"),SearchDiagnostics.acceptsSharedLink(url));
   }
+  for(String row:Files.readAllLines(Path.of("tests/direct_policy_vectors.tsv"))){
+   String[] fields=row.split("\\t",-1);boolean expected="yes".equals(fields[1]);
+   eq("direct route",expected,SearchDiagnostics.directUrl(fields[0]));
+   if(expected){
+    eq("direct source","http-direct",SearchDiagnostics.sourceUrl(fields[0]));
+    eq("direct preflight","",SearchDiagnostics.operationPreflight(fields[0]));
+    eq("direct share",true,SearchDiagnostics.acceptsSharedLink(fields[0]));
+   }
+  }
   eq("deferred reason","source_deferred",SearchDiagnostics.kind("source_deferred"));
   eq("deferred message",true,SearchDiagnostics.message("source_deferred").contains("приостановлена"));
   eq("YouTube label","YouTube",SearchDiagnostics.sourceName("youtu.be"));

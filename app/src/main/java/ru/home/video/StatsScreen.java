@@ -130,11 +130,12 @@ final class StatsScreen {
   EngineTrace engine=record!=null?EngineTrace.decode(record.optString("engineTrace")):metrics.engineTrace();
   if(record!=null&&record.optBoolean("localConversion"))line("Движок загрузки","Не применимо — локальная конвертация",b);
   else{
-   line("Движок загрузки",engine.selected?"yt-dlp":"Нет данных",b);
+   line("Движок загрузки",engine.selected?engine.lastId:"Нет данных",b);
    line("Последняя зафиксированная версия",known(engine.last),b);
    if(engine.selected&&engine.changed){
+    line("Первый зафиксированный движок",known(engine.firstId),b);
     line("Первая зафиксированная версия",known(engine.first),b);
-    line("Смена версий","Зафиксированы разные версии в рабочих сессиях",b);
+    line("Смена версий","Зафиксированы разные движки или версии в рабочих сессиях",b);
    }
    if(engine.partial&&engine.selected)line("Учёт движка","Неполный — часть сессий или версий не зафиксирована",b);
   }

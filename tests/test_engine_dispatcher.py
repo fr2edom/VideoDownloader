@@ -89,7 +89,7 @@ class EngineDispatcherTest(unittest.TestCase):
         with patch.object(metadata,"version",return_value="0.9.0"):
             info = json.loads(ed.runtime_info())
         self.assertEqual(info["selected_engine"],"yt-dlp")
-        self.assertEqual(info["engines"],[{"id":"yt-dlp","status":"loaded","version":"2026.12.12"}])
+        self.assertEqual(info["engines"],[{"id":"yt-dlp","status":"loaded","version":"2026.12.12"},{"id":"http-direct","status":"loaded","version":"2026.12.12"}])
         self.assertEqual(info["python_version"],sys.version.split()[0])
         self.assertEqual(info["ejs_version"],"0.9.0")
         self.assertFalse(info["ffmpeg_integrated"])
@@ -104,7 +104,7 @@ class EngineDispatcherTest(unittest.TestCase):
         with patch.object(metadata,"version",side_effect=metadata.PackageNotFoundError("missing")):
             raw = ed.runtime_info()
         info = json.loads(raw)
-        self.assertEqual(info["engines"],[{"id":"yt-dlp","status":"unavailable","version":""}])
+        self.assertEqual(info["engines"],[{"id":"yt-dlp","status":"unavailable","version":""},{"id":"http-direct","status":"unavailable","version":""}])
         self.assertEqual(info["ejs_version"],"")
         self.assertNotIn("secret-token",raw)
         self.assertNotIn("https://",raw)

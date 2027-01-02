@@ -25,7 +25,7 @@ final class EngineCheckPolicy {
   switch(label){
    case "VK Клипы":case "VK Видео (тип ссылки: видео)":case "VK Видео (тип ссылки: другой)":
    case "OK Клипы":case "OK Видео (тип ссылки: видео)":case "OK Видео (тип ссылки: другой)":
-   case "RuTube":case "Vimeo":case "TikTok":case "YouTube":case "Dailymotion":case "Неизвестный источник":return true;
+   case "Прямой HTTPS (MP4)":case "RuTube":case "Vimeo":case "TikTok":case "YouTube":case "Dailymotion":case "Неизвестный источник":return true;
    default:return false;
   }
  }
@@ -38,6 +38,7 @@ final class EngineCheckPolicy {
  static String sourceLabel(String url){
   String route=SearchDiagnostics.routeUrl(url);
   switch(SearchDiagnostics.sourceUrl(url)){
+   case "http-direct":return "Прямой HTTPS (MP4)";
    case "vk":return "clip".equals(route)?"VK Клипы":"VK Видео (тип ссылки: "+(route.equals("video")?"видео":"другой")+")";
    case "ok":return "clip".equals(route)?"OK Клипы":"OK Видео (тип ссылки: "+(route.equals("video")?"видео":"другой")+")";
    case "rutube":return "RuTube";

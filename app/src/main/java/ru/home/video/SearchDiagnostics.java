@@ -120,16 +120,28 @@ final class SearchDiagnostics {
   }
   return route(p);
  }
- static String sourceUrl(String value){URI u=parse(value);return u==null?"other":source(u.getHost());}
- static String routeUrl(String value){return route(parse(value));}
+ static boolean directUrl(String value){
+  if(value==null||value.length()>4096)return false;
+  for(int i=0;i<value.length();i++)if(value.charAt(i)<33||value.charAt(i)>126)return false;
+  URI u=parse(value);if(u==null||!"https".equalsIgnoreCase(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null
+    ||(u.getPort()!=-1&&u.getPort()!=443)||u.getRawFragment()!=null)return false;
+  String h=u.getHost().toLowerCase(Locale.ROOT),p=u.getRawPath();
+  if(h.length()>253||!h.matches("(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")||!"other".equals(source(h)))return false;
+  for(String blocked:new String[]{"youtube.com","youtu.be","youtube-nocookie.com","googlevideo.com","ytimg.com","dailymotion.com","dai.ly","dmcdn.net"})
+   if(host(h,blocked))return false;
+  return p!=null&&p.toLowerCase(Locale.ROOT).endsWith(".mp4");
+ }
+ static String sourceUrl(String value){URI u=parse(value);return directUrl(value)?"http-direct":u==null?"other":source(u.getHost());}
+ static String routeUrl(String value){return directUrl(value)?"direct-file":route(parse(value));}
  /** Share and clipboard use the same host validation as manual and batch search. */
  private static boolean validSourceUri(URI u){
   return u!=null&&"https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null
    &&(u.getPort()==-1||u.getPort()==443)&&!"other".equals(source(u.getHost()));
  }
- static boolean acceptsSharedLink(String value){return validSourceUri(parse(value));}
+ static boolean acceptsSharedLink(String value){return directUrl(value)||validSourceUri(parse(value));}
  /** Empty result means pass to the extractor, not guaranteed provider support. */
  static String preflight(String value){
+  if(directUrl(value))return "";
   URI u=parse(value);
   if(!validSourceUri(u))return "invalid";
   switch(route(u)){
@@ -160,9 +172,9 @@ final class SearchDiagnostics {
   }
   return id.matches("[A-Za-z0-9_-]{11}")?"https://www.youtube.com/watch?v="+id:"";
  }
- static int attemptLimit(String url){return "youtube".equals(sourceUrl(url))?2:3;}
+ static int attemptLimit(String url){return directUrl(url)?1:"youtube".equals(sourceUrl(url))?2:3;}
  static String searchStage(String url,int n){
-  return n==0?"Проверка локального движка YouTube…":"Получение информации: попытка "+n+" из "+attemptLimit(url);
+  return directUrl(url)?"Проверка заголовков прямого файла…":n==0?"Проверка локального движка YouTube…":"Получение информации: попытка "+n+" из "+attemptLimit(url);
  }
  static String messageFor(String reason,String url){
   if("timeout".equals(kind(reason))&&"youtube".equals(sourceUrl(url)))return "Истекло время проверки YouTube (до 30 с). Попробуйте позже.";
@@ -221,7 +233,7 @@ final class SearchDiagnostics {
    case "worker_exit":return "Процесс поиска завершился. Можно повторить поиск без перезапуска приложения.";
    case "queue_busy":return "Текущая загрузка не успела остановиться. Поиск отменён; попробуйте позже.";
    case "cancelled":return "Поиск отменён.";
-   case "invalid":return "Введите поддерживаемую HTTPS-ссылку на видео.";
+   case "invalid":return "Введите HTTPS-ссылку на поддерживаемую видеоплощадку или прямой MP4.";
    default:return "Не удалось получить информацию о видео. Сохраните диагностический журнал.";
   }
  }

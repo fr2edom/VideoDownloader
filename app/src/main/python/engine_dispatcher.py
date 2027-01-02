@@ -8,6 +8,7 @@ import importlib
 import json
 import re
 import sys
+from source_policy import direct_link
 
 
 class YtDlpEngine:
@@ -53,27 +54,36 @@ def _version(value):
     return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,79}", value) else ""
 
 
-# The sole registered engine uses the existing pinned backend. No fallback,
-# dynamic plugins, untrusted imports, background workers or separate queues.
+class DirectHttpEngine(YtDlpEngine):
+    engine_id = "http-direct"
+
+    @staticmethod
+    def _backend():
+        return importlib.import_module("direct_http")
+
+
+# Explicit URL route only: known providers keep yt-dlp, direct HTTPS MP4
+# uses the new backend. No automatic fallback or new queue.
 _ENGINE = YtDlpEngine()
-_REGISTRY = {_ENGINE.engine_id: _ENGINE}
+_DIRECT = DirectHttpEngine()
+_REGISTRY = {_ENGINE.engine_id: _ENGINE, _DIRECT.engine_id: _DIRECT}
 
 
-def _selected():
-    return _REGISTRY["yt-dlp"]
+def _selected(url=None):
+    return _REGISTRY["http-direct" if direct_link(url) else "yt-dlp"]
 
 
 def normalize(url):
-    return _selected().normalize(url)
+    return _selected(url).normalize(url)
 
 
 def inspect(url, callback=None, size_probe_limit=6):
-    return _selected().inspect(url, callback, size_probe_limit)
+    return _selected(url).inspect(url, callback, size_probe_limit)
 
 
 def download(url, fmt, directory, callback, rate_limit=0,
              retry_limit=10, live_rate=False, subtitle=""):
-    return _selected().download(url, fmt, directory, callback, rate_limit,
+    return _selected(url).download(url, fmt, directory, callback, rate_limit,
                                 retry_limit, live_rate, subtitle)
 
 

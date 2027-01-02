@@ -17,7 +17,7 @@ final class EngineDiagnosticsStore {
    String raw=prefs(c).getString(KEY,"[]");
    if(raw.length()>16384)return result;
    JSONArray items=new JSONArray(raw);
-   for(int i=0;i<Math.min(items.length(),12);i++){
+   for(int i=0;i<Math.min(items.length(),13);i++){
     JSONObject v=items.optJSONObject(i);if(v==null)continue;
     EngineProbeResult item=EngineProbeResult.create(v.optString("source"),v.optString("reason"),v.optInt("formats"),v.optString("version"),v.optLong("time"),v.optLong("elapsed"));
     if(item!=null)result.put(item.label,item);
