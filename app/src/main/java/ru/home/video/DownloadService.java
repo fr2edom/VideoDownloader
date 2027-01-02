@@ -52,7 +52,8 @@ public class DownloadService extends Service {
  private static boolean wifiTransport(NetworkCapabilities caps){
   return caps!=null&&AutomationPolicy.wifiAllowed(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
  }
- private String automationWait(){
+ private String automationWait(SchedulePolicy.Window schedule){
+  if(!schedule.allowed)return SchedulePolicy.WAIT;
   android.content.SharedPreferences prefs=QueueStore.prefs(this);
   boolean wifiOnly=prefs.getBoolean(WIFI_ONLY,false),powerOnly=prefs.getBoolean(POWER_ONLY,false);
   return AutomationPolicy.waiting(wifiOnly,powerOnly,!wifiOnly||wifiAvailable(),!powerOnly||powered);
@@ -60,6 +61,7 @@ public class DownloadService extends Service {
  private volatile boolean networkReady=true;
  private Network lastNetwork;
  private final Runnable retryWake=()->pump();
+ private final Runnable scheduleWake=()->pump();
  private final ConnectivityManager.NetworkCallback networkCallback=new ConnectivityManager.NetworkCallback(){
   @Override public void onAvailable(Network n){
    if(stopping||!foregroundReady)return;
@@ -124,11 +126,20 @@ public class DownloadService extends Service {
  static int runningCount(){return workers.size();}
  static int slotDrainCount(){int count=0;for(Worker w:workers.snapshot())if(w.slotReduction())count++;return count;}
  static String waitingReason(){DownloadService s=instance;return s==null||s.stopping?"":s.waitingReason;}
+ static String waitingReason(Context c){String reason=waitingReason();return reason.isEmpty()&&ScheduleController.deferred(c)?SchedulePolicy.WAIT:reason;}
  static boolean waitingRecovery(){return !waitingReason().isEmpty();}
+ static boolean waitingRecovery(Context c){return !waitingReason(c).isEmpty();}
  static boolean engaged(){return active||waitingRecovery();}
- static String queuedState(QueueStore.Job j,boolean paused){
+ static boolean engaged(Context c){return active||waitingRecovery(c);}
+ boolean isStopping(){return stopping;}
+ static String scheduleWaitLabel(Context c){
+  if(!SchedulePolicy.WAIT.equals(waitingReason(c)))return "";
+  SchedulePolicy.Window w=ScheduleController.window(c);return w.allowed?"":ScheduleController.label(w.next);
+ }
+ static String queuedState(Context c,QueueStore.Job j,boolean paused){
   if(j.held||paused)return "Приостановлено";
-  if("Ожидание сети".equals(waitingReason())||AutomationPolicy.isWait(waitingReason()))return waitingReason();
+  String reason=waitingReason(c);
+  if("Ожидание сети".equals(reason)||AutomationPolicy.isWait(reason))return reason;
   if(RecoveryPolicy.remaining(j.retryAt,System.currentTimeMillis())>0)return "Повторная попытка "+j.recoveryAttempts+" запланирована";
   return "Ожидает";
  }
@@ -149,7 +160,7 @@ public class DownloadService extends Service {
  private static void logWorker(Worker w,String event){QueueDiagnostics.log(w.owner,event+" session="+w.owner.session+" worker="+w.serial+" phase="+w.phase+" cancelled="+w.cancelled+" publishing="+w.publishing+" stop="+w.stopReason+" category="+w.failureKind+" recovery="+w.recoveryKind+" running="+workers.size());}
  private static void refreshActive(){active=launchPending||workers.size()>0;generation++;}
  static void requestPause(Context context){
-  QueueStore.pause(context);resumeAfterSearch=false;
+  ScheduleController.cancel(context);QueueStore.pause(context);resumeAfterSearch=false;
   for(Worker w:workers.snapshot())if(w.cancel("manual_global"))logWorker(w,"global pause worker");
   logState(context,"global pause");
   DownloadService service=instance;if(service!=null)MAIN.post(service::pump);
@@ -170,11 +181,23 @@ public class DownloadService extends Service {
   if(launchPending)return;
   // Do not admit replacement workers while an old service is draining.
   if(workers.size()>0)return;
+  // Defer without launching a foreground service outside a user-selected window.
+  if(ScheduleController.deferIfClosed(context,ScheduleController.window(context))){
+   generation++;QueueWidget.request(context);return;
+  }
+  ScheduleController.cancel(context);
   launchPending=true;refreshActive();QueueWidget.request(context);
   try{context.startForegroundService(new Intent(context,DownloadService.class).setAction("start"));}
   catch(Exception e){launchPending=false;refreshActive();QueueStore.pause(context);errorLog=android.util.Log.getStackTraceString(e);PartialCleanup.request(context);}
  }
- static void settingsChanged(Context c){if(instance!=null&&!instance.stopping)instance.pump();}
+ static void settingsChanged(Context c){
+  if(instance!=null&&!instance.stopping)instance.pump();
+  else if(ScheduleController.pendingDeferred(c)){
+   if(ScheduleController.runnable(c))requestStart(c);
+   else ScheduleController.cancel(c);
+   generation++;QueueWidget.request(c);
+  }
+ }
  // Preserve the existing search gate; all current transfers drain before inspection.
  static void beginSearch(){
   searches++;
@@ -279,7 +302,8 @@ public class DownloadService extends Service {
  }
  @Override public void onTimeout(int startId,int fgsType){requestPause(this);stopCause="foreground_timeout";logState(this,"foreground service timeout");stopping=true;stopSelf();}
  @Override public void onDestroy(){
-  stopping=true;monitor.removeCallbacks(watchdog);monitor.removeCallbacks(retryWake);
+  stopping=true;monitor.removeCallbacks(watchdog);monitor.removeCallbacks(retryWake);monitor.removeCallbacks(scheduleWake);
+  if(!ScheduleController.deferred(this))ScheduleController.cancel(this);
   if(batteryRegistered){try{unregisterReceiver(batteryReceiver);}catch(RuntimeException ignored){}batteryRegistered=false;}
   if(networkRegistered){try{connectivity.unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkRegistered=false;}
   for(Worker w:workers.snapshot())if(w.owner==this)w.cancel("service_destroy");
@@ -337,8 +361,9 @@ public class DownloadService extends Service {
   if(instance!=this||stopping||!foregroundReady)return;
   try{
    String connection=connectionType();for(Worker w:workers.snapshot())w.stats.parameters(System.currentTimeMillis(),globalRateKiB,w.rateKiB,null,connection);
-   monitor.removeCallbacks(retryWake);
-   String automation=automationWait();
+   monitor.removeCallbacks(retryWake);monitor.removeCallbacks(scheduleWake);
+   SchedulePolicy.Window schedule=ScheduleController.window(this);
+   String automation=automationWait(schedule);
    if(!automation.isEmpty())for(Worker w:workers.snapshot())if(w.owner==this&&w.cancel(AutomationPolicy.STOP))logWorker(w,"automation pause");
    if(!networkReady)for(Worker w:workers.snapshot())if(w.owner==this&&RecoveryPolicy.networkPhase(w.phase)&&w.cancelForRecovery("network"))logWorker(w,"network pause");
    applySlotLimit(slots(this));
@@ -347,7 +372,7 @@ public class DownloadService extends Service {
     Set<String> excluded=workers.ids();
     while(workers.size()<slots(this)){
      // Recheck the active transport before admitting each new worker.
-     automation=automationWait();
+     schedule=ScheduleController.window(this);automation=automationWait(schedule);
      if(!AutomationPolicy.canAdmit(allow,networkReady,automation))break;
      if(!ParallelPolicy.canStart(slots(this),workers.size(),memoryLow())){logState(this,"admission deferred: low memory");break;}
      QueueStore.Job j=QueueStore.next(this,excluded);if(j==null)break;
@@ -381,6 +406,23 @@ public class DownloadService extends Service {
     else if(!networkReady)reason="Ожидание сети";
    }
    waitState(reason);updatePower();
+   boolean hasWork=allow&&(workers.size()>0||QueueStore.hasRunnable(this,excluded));
+   if(hasWork&&QueueStore.prefs(this).getBoolean(ScheduleController.ENABLED,false)){
+    // Re-read wall time after scheduler admission; a boundary can occur during it.
+    schedule=ScheduleController.window(this);
+    if(!schedule.allowed&&workers.size()==0&&ScheduleController.deferIfClosed(this,schedule)){
+     waitState(SchedulePolicy.WAIT);stopCause="schedule_deferred";stopping=true;stopSelf();return;
+    }
+    if(schedule.next!=SchedulePolicy.NONE){
+     monitor.postDelayed(scheduleWake,Math.max(1,schedule.next-System.currentTimeMillis()));
+     ScheduleController.arm(this,schedule.next,false);
+    }else ScheduleController.cancel(this);
+    // If admission crossed a boundary, drain any workers admitted before it.
+    if(!schedule.allowed){
+     for(Worker w:workers.snapshot())if(w.owner==this&&w.cancel(AutomationPolicy.STOP))logWorker(w,"schedule boundary pause");
+     waitState(SchedulePolicy.WAIT);
+    }else if(SchedulePolicy.WAIT.equals(reason))monitor.post(scheduleWake);
+   }else ScheduleController.cancel(this);
    if(delay!=Long.MAX_VALUE)monitor.postDelayed(retryWake,Math.max(1,delay));
    if(workers.size()==0&&reason.isEmpty()&&(searches==0||!resumeAfterSearch))stopIdle();
    notification();

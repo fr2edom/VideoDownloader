@@ -18,7 +18,7 @@ final class AutomationPolicy {
     }
 
     static boolean isWait(String reason) {
-        return WAIT_WIFI.equals(reason) || WAIT_POWER.equals(reason) || WAIT_BOTH.equals(reason);
+        return WAIT_WIFI.equals(reason) || WAIT_POWER.equals(reason) || WAIT_BOTH.equals(reason) || SchedulePolicy.WAIT.equals(reason);
     }
 
     // User pause, per-job hold, folder block and search gates remain authoritative

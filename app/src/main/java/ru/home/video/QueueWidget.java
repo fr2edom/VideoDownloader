@@ -225,9 +225,9 @@ public class QueueWidget extends AppWidgetProvider {
         State(Context c,boolean metrics){
             paused=QueueStore.paused(c);blocked=QueueStore.blocked(c);
             searching=DownloadService.searches>0&&DownloadService.resumeAfterSearch;
-            engaged=DownloadService.engaged()||searching;
+            engaged=DownloadService.engaged(c)||searching;
             saving=DownloadService.anyPublishing();slots=DownloadService.slots(c);
-            draining=DownloadService.slotDrainCount();recovery=DownloadService.waitingReason();
+            draining=DownloadService.slotDrainCount();recovery=DownloadService.waitingReason(c);
             speed=metrics?DownloadService.aggregateSpeed():0;
             boolean errors=false;
             for(QueueStore.Job j:QueueStore.jobs(c)){
