@@ -459,3 +459,7 @@ Control source tree: bea8aa94fc5ed42357796d7c57f5ce93cb2263d7, build fix3/versio
 - User's installation convention: keep VidLode APK/artifacts/logs under Download/VidLode/ (version-specific subdirectories; do not create sibling project-version folders in Download).
 
 - Local targeted icon tests: 8/8 passed (four new package icon checks and four notification/launcher checks). Full signed CI pending.
+
+- Initial CI run 53255034278: all offline tests passed, Gradle signed build and package/version/label/certificate verification succeeded. The extra path-based application icon grep did not match AAPT's badging output and stopped distribution; exact ZIP entry names are not a reliable resource identity check. Replace it with verification of actual compiled package and launcher resource IDs from AAPT XML/tree output and the resource table; no application code/version or image changes. Rebuild before distribution.
+
+- Local icon checks after verifier correction: 11/11, including three compiled resource verifier fixture tests.
