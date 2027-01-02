@@ -211,6 +211,29 @@ class EngineIntegrationTest(unittest.TestCase):
         self.assertIn('EngineTrace.decode(record.optString("engineTrace"))',stats)
         self.assertIn('record.optBoolean("localConversion")',stats)
 
+    def test_release_checks_are_metadata_only_and_independent(self):
+        base = ROOT / "app/src/main/java/ru/home/video"
+        channel = (base / "EngineReleaseChannel.java").read_text(encoding="utf-8")
+        check = (base / "EngineUpdateCheck.java").read_text(encoding="utf-8")
+        store = (base / "EngineUpdateStore.java").read_text(encoding="utf-8")
+        self.assertIn('"yt-dlp-nightly-builds"',channel)
+        self.assertIn('connection.setInstanceFollowRedirects(false)',check)
+        self.assertIn('new URL(channel.api())',check)
+        self.assertIn('metadata.optString("published_at","")',check)
+        self.assertNotIn("download_url",check)
+        self.assertNotIn("FileOutputStream",check)
+        self.assertIn('putString("attempt:"+result.channel.key',store)
+        self.assertIn('if(result.success())edit.putString("success:"+result.channel.key',store)
+        self.assertIn('if(result==null||!result.persistable())return false',store)
+        self.assertIn("EngineUpdateStore.channel(a)",self.center)
+        self.assertIn("EngineUpdateStore.select(a,channel)",self.center)
+        self.assertIn("updateText(EngineReleaseChannel.STABLE)",self.center)
+        self.assertIn("updateText(EngineReleaseChannel.NIGHTLY)",self.center)
+        self.assertIn("EngineUpdateCheck.check(selected,engineVersion)",self.center)
+        self.assertNotIn("getModule(\"downloader\")",self.center)
+        self.assertIn("static void clear(Context c)",(base / "EngineDiagnosticsStore.java").read_text(encoding="utf-8"))
+        self.assertNotIn("engine_updates",(base / "EngineDiagnosticsStore.java").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,15 +27,17 @@ final class EngineCenter {
  private final Dialog dialog;
  private final Button refresh,export,probe,stop,updateCheck,releaseNotes,paste,clear;
  private final TextView versionView,probeState,updateView;
+ private final RadioButton stableChannel,nightlyChannel;
  private final LinearLayout sourceResults;
  private final EditText link;
  private final LinkedHashMap<String,EngineProbeResult> results;
  private boolean loading,exporting,probing,checkingUpdate;
  private volatile boolean cancelled,closed;
- private String inventory="",installed="",updateReport="Не проверено. Канал: стабильный.";
+ private String inventory="",installed="";
+ private EngineReleaseChannel channel;
 
  private EngineCenter(MainActivity activity){
-  a=activity;results=EngineDiagnosticsStore.load(a);
+  a=activity;results=EngineDiagnosticsStore.load(a);channel=EngineUpdateStore.channel(a);
   dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
   LinearLayout root=BrandUi.column(a);root.setBackgroundColor(BrandUi.BACKGROUND);BrandUi.insets(root);
   root.addView(BrandUi.header(a,"Движки загрузки"));
@@ -64,15 +66,31 @@ final class EngineCenter {
   paste.setOnClickListener(v->pasteLink());clear.setOnClickListener(v->clearResults());
   probe.setOnClickListener(v->probe());stop.setOnClickListener(v->{cancelled=true;stop.setEnabled(false);probeState.setText("Отмена проверки…");});
   LinearLayout update=BrandUi.card(a,body);BrandUi.heading(a,update,"Обновление движка");
-  update.addView(BrandUi.text(a,"Стабильный канал yt-dlp. Установка только в составе подписанного APK VidLode.",14,BrandUi.MUTED,false));
+  update.addView(BrandUi.text(a,"Канал проверки версий. Выбор не меняет установленный движок.",14,BrandUi.MUTED,false));
+  RadioGroup channels=new RadioGroup(a);channels.setOrientation(LinearLayout.HORIZONTAL);channels.setPadding(0,a.dp(8),0,a.dp(8));
+  stableChannel=BrandUi.choice(a,"Stable");
+  nightlyChannel=BrandUi.choice(a,"Nightly");
+  RadioGroup.LayoutParams stableParams=new RadioGroup.LayoutParams(0,-2,1);stableParams.rightMargin=a.dp(6);
+  channels.addView(stableChannel,stableParams);channels.addView(nightlyChannel,new RadioGroup.LayoutParams(0,-2,1));
+  channels.check(channel==EngineReleaseChannel.STABLE?stableChannel.getId():nightlyChannel.getId());update.addView(channels);
+  update.addView(BrandUi.text(a,"Stable — стабильные выпуски. Nightly — экспериментальные сборки, совместимость с VidLode не подтверждена.",13,BrandUi.MUTED,false));
   updateCheck=BrandUi.button(a,"Проверить обновления",R.drawable.ui_refresh,true);
   releaseNotes=BrandUi.button(a,"Примечания к выпуску",R.drawable.ui_document,false);
   update.addView(BrandUi.actions(a,updateCheck,releaseNotes));
-  updateView=BrandUi.text(a,updateReport,14,BrandUi.TEXT,false);updateView.setPadding(0,a.dp(10),0,0);updateView.setTextIsSelectable(true);update.addView(updateView);
+  updateView=BrandUi.text(a,"Не проверено",14,BrandUi.TEXT,false);updateView.setPadding(0,a.dp(10),0,0);updateView.setTextIsSelectable(true);update.addView(updateView);
+  TextView safety=BrandUi.text(a,"Установка движка — только в составе подписанного APK VidLode. Самостоятельная установка и откат движка недоступны.",13,BrandUi.MUTED,false);
+  safety.setPadding(0,a.dp(10),0,0);update.addView(safety);
+  channels.setOnCheckedChangeListener((group,id)->{
+   if(checkingUpdate)return;
+   channel=id==nightlyChannel.getId()?EngineReleaseChannel.NIGHTLY:EngineReleaseChannel.STABLE;
+   EngineUpdateStore.select(a,channel);renderUpdate();
+  });
   updateCheck.setOnClickListener(v->checkUpdate());releaseNotes.setOnClickListener(v->{
-   try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(EngineUpdateCheck.RELEASE_PAGE)));}
+   EngineReleaseResult verified=EngineUpdateStore.success(a,channel);
+   try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(channel.notesPage(verified==null?"":verified.tag))));}
    catch(RuntimeException e){Toast.makeText(a,"Не удалось открыть страницу релиза",Toast.LENGTH_SHORT).show();}
   });
+  renderUpdate();
   dialog.setOnDismissListener(d->{closed=true;cancelled=true;});
   dialog.setContentView(root);dialog.show();dialog.getWindow().setLayout(-1,-1);root.requestApplyInsets();
   refresh();
@@ -88,6 +106,7 @@ final class EngineCenter {
   refresh.setEnabled(ready);export.setEnabled(ready&&!inventory.isEmpty());
   probe.setEnabled(ready);link.setEnabled(!probing);stop.setEnabled(probing&&!cancelled);
   paste.setEnabled(ready);clear.setEnabled(ready&&!results.isEmpty());updateCheck.setEnabled(ready);
+  stableChannel.setEnabled(ready);nightlyChannel.setEnabled(ready);releaseNotes.setEnabled(ready);
  }
  private void refresh(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
@@ -114,7 +133,7 @@ final class EngineCenter {
    final String shown=details+"\nПроверено локально: "+now(),actual=localVersion;
    a.runOnUiThread(()->{
     loading=false;if(!visible())return;
-    installed=actual;inventory=shown;versionView.setText(shown);controls();
+    installed=actual;inventory=shown;versionView.setText(shown);renderUpdate();controls();
    });
   },"VidLode-engine-info").start();
  }
@@ -190,16 +209,56 @@ final class EngineCenter {
   ((android.view.inputmethod.InputMethodManager)a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(link.getWindowToken(),0);
   link.clearFocus();probeState.setText("Проверка "+label+"… до 60 секунд.");controls();
  }
+ private String releaseComparison(EngineReleaseChannel candidate,String tag){
+  String compare=EngineCheckPolicy.updateStatus(installed,tag);
+  if(candidate==EngineReleaseChannel.NIGHTLY){
+   String relation="newer".equals(compare)?"Номер экспериментальной версии выше установленного.":"ahead".equals(compare)?"Номер установленной версии выше.":"current".equals(compare)?"Номера версий совпадают по сравнению.":"Не удалось сравнить номера версий.";
+   return relation+" Совместимость с VidLode не проверена.";
+  }
+  switch(compare){
+   case "newer":return "Доступна более новая стабильная версия. Совместимость с VidLode не проверена.";
+   case "current":return "Установлена актуальная стабильная версия по данным этой проверки.";
+   case "ahead":return "Установленная версия новее опубликованной стабильной по данным этой проверки.";
+   default:return "Сравнить с установленной версией не удалось.";
+  }
+ }
+ private String updateText(EngineReleaseChannel selected){
+  EngineReleaseResult last=EngineUpdateStore.attempt(a,selected),known=EngineUpdateStore.success(a,selected);
+  StringBuilder out=new StringBuilder("Канал: ").append(selected.label).append("\nУстановлено сейчас: ").append(version(installed));
+  if(last==null)out.append("\nНе проверено.");
+  else{
+   out.append("\nПоследняя попытка: ").append(date(last.checked)).append("\n").append(last.message());
+   out.append("\nУстановлено на момент попытки: ").append(version(last.installed));
+  }
+  if(known!=null){
+   boolean fresh=last!=null&&last.success()&&last.checked==known.checked&&last.tag.equals(known.tag);
+   out.append(fresh?"\nПоследняя версия по результату проверки: ":"\nПредыдущая подтверждённая версия (данные могут устареть): ").append(known.tag)
+    .append("\nОпубликовано: ").append(date(known.published))
+    .append("\nМетаданные получены: ").append(date(known.checked));
+   if(fresh)out.append("\n").append(releaseComparison(selected,known.tag));
+   else out.append("\nТекущая доступность обновления не подтверждена.");
+  }
+  return out.toString();
+ }
+ private void renderUpdate(){updateView.setText(updateText(channel));}
+ private String updatesReport(){
+  return "Выбранный канал проверки: "+channel.label+"\n\n"+updateText(EngineReleaseChannel.STABLE)+"\n\n"+updateText(EngineReleaseChannel.NIGHTLY);
+ }
  private void checkUpdate(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
-  checkingUpdate=true;controls();updateView.setText("Запрос стабильного релиза GitHub…");
+  checkingUpdate=true;controls();
+  final EngineReleaseChannel selected=channel;
   final String engineVersion=installed;
+  updateView.setText("Запрос релиза "+selected.label+" на GitHub…");
+  final Context context=a.getApplicationContext();
   new Thread(()->{
-   String result=EngineUpdateCheck.check(engineVersion);
-   final String shown="Канал: стабильный\nУстановлено: "+version(engineVersion)+"\n"+result+"\nПопытка проверки: "+now();
+   EngineReleaseResult checked=EngineUpdateCheck.check(selected,engineVersion);
+   boolean saved=checked!=null&&(!checked.persistable()||EngineUpdateStore.save(context,checked));
    a.runOnUiThread(()->{
     checkingUpdate=false;if(!visible())return;
-    updateReport=shown;updateView.setText(shown);controls();
+    renderUpdate();controls();
+    if(checked==null||!saved)Toast.makeText(a,"Не удалось сохранить результат проверки",Toast.LENGTH_LONG).show();
+    else if(!checked.persistable())Toast.makeText(a,checked.message(),Toast.LENGTH_LONG).show();
    });
   },"VidLode-engine-update").start();
  }
@@ -207,7 +266,7 @@ final class EngineCenter {
   if(inventory.isEmpty()||loading||probing||checkingUpdate||exporting)return;
   final String payload="VidLode "+BuildConfig.VERSION_NAME+" — сведения о движках\n"+inventory
    +"\n\nДиагностика источников (последние сохранённые результаты)\n"+sourceReport()
-   +"\n\nОбновление движка\n"+updateReport+"\nРежим обновления: подписанный APK\n";
+   +"\n\nОбновление движка\n"+updatesReport()+"\nРежим обновления: подписанный APK\n";
   exporting=true;controls();
   new Thread(()->{
    Uri uri=null;boolean success=false;

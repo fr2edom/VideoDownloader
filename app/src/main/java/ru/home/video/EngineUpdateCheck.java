@@ -5,63 +5,53 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Explicit stable-release metadata check, not an installer. No redirects, executable payloads or credentials. */
+/** Explicit release metadata check. No redirects, executable payloads or credentials. */
 final class EngineUpdateCheck {
- private static final String API="https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
- static final String RELEASE_PAGE="https://github.com/yt-dlp/yt-dlp/releases/latest";
- private static final long COOLDOWN=60000, DEADLINE=18000;
+ private static final long DEADLINE=18000;
  private static final int MAX_BYTES=512*1024;
- private static long lastStart=-COOLDOWN;
- private static boolean running;
+ private static final EngineReleaseLimiter LIMITER=new EngineReleaseLimiter();
  private EngineUpdateCheck(){}
- private static synchronized boolean claim(){
-  long now=SystemClock.elapsedRealtime();
-  if(running||now-lastStart<COOLDOWN)return false;
-  lastStart=now;running=true;return true;
+ private static EngineReleaseResult result(EngineReleaseChannel channel,String status,String installed){
+  return EngineReleaseResult.create(channel,status,"",0,System.currentTimeMillis(),installed);
  }
- private static synchronized void release(){running=false;}
- static String check(String installed){
-  if(!claim())return "Повторная проверка доступна не чаще одного раза в минуту.";
+ static EngineReleaseResult check(EngineReleaseChannel channel,String installed){
+  if(!LIMITER.claim(channel,SystemClock.elapsedRealtime()))return result(channel,"cooldown",installed);
   HttpsURLConnection connection=null;
   try{
    long deadline=SystemClock.elapsedRealtime()+DEADLINE;
-   connection=(HttpsURLConnection)new URL(API).openConnection();
+   connection=(HttpsURLConnection)new URL(channel.api()).openConnection();
    connection.setInstanceFollowRedirects(false);
    connection.setConnectTimeout(8000);connection.setReadTimeout(8000);
    connection.setUseCaches(false);
    connection.setRequestProperty("Accept","application/vnd.github+json");
    connection.setRequestProperty("User-Agent","VidLode-EngineCenter");
    int status=connection.getResponseCode();
-   if(status==403||status==429)return "GitHub ограничил доступ к API. Повторите позже.";
-   if(status!=200)return "Не удалось проверить обновления (HTTP "+status+").";
-   if(connection.getContentLengthLong()>MAX_BYTES)return "Ответ GitHub превышает допустимый размер.";
+   if(status==403||status==429)return result(channel,"limited",installed);
+   if(status!=200)return result(channel,"http",installed);
+   if(connection.getContentLengthLong()>MAX_BYTES)return result(channel,"too_large",installed);
    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
    try(InputStream in=connection.getInputStream()){
     byte[] buffer=new byte[4096];int n;
     while(true){
-     if(SystemClock.elapsedRealtime()>=deadline)return "Истекло время проверки обновлений.";
+     if(SystemClock.elapsedRealtime()>=deadline)return result(channel,"timeout",installed);
      n=in.read(buffer);if(n<0)break;
-     if(bytes.size()+n>MAX_BYTES)return "Ответ GitHub превышает допустимый размер.";
+     if(bytes.size()+n>MAX_BYTES)return result(channel,"too_large",installed);
      bytes.write(buffer,0,n);
     }
    }
-   if(SystemClock.elapsedRealtime()>=deadline)return "Истекло время проверки обновлений.";
-   JSONObject release=new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
-   String latest=release.optString("tag_name","");
-   if(release.optBoolean("draft",true)||release.optBoolean("prerelease",true)||!EngineCheckPolicy.validTag(latest))
-    return "GitHub не вернул подтверждённую стабильную версию.";
-   String result;
-   switch(EngineCheckPolicy.updateStatus(installed,latest)){
-    case "newer":result="Доступна более новая версия.";break;
-    case "current":result="Установлена актуальная стабильная версия.";break;
-    case "ahead":result="Установленная версия новее опубликованной стабильной.";break;
-    default:result="Сравнить с установленной версией не удалось.";
-   }
-   return "Последняя стабильная версия: "+latest+"\n"+result;
-  }catch(Exception e){return "Не удалось проверить обновления. Проверьте подключение и повторите позже.";}
-  finally{try{if(connection!=null)connection.disconnect();}finally{release();}}
+   if(SystemClock.elapsedRealtime()>=deadline)return result(channel,"timeout",installed);
+   JSONObject metadata=new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
+   if(!Boolean.FALSE.equals(metadata.opt("draft"))||!Boolean.FALSE.equals(metadata.opt("prerelease")))return result(channel,"invalid",installed);
+   EngineReleaseResult verified=EngineReleaseResult.create(channel,"ok",metadata.optString("tag_name",""),
+     EngineReleaseResult.publicationTime(metadata.optString("published_at","")),System.currentTimeMillis(),installed);
+   return verified==null?result(channel,"invalid",installed):verified;
+  }catch(SocketTimeoutException e){return result(channel,"timeout",installed);}
+  catch(org.json.JSONException e){return result(channel,"invalid",installed);}
+  catch(Exception e){return result(channel,"network",installed);}
+  finally{try{if(connection!=null)connection.disconnect();}finally{LIMITER.release();}}
  }
 }
