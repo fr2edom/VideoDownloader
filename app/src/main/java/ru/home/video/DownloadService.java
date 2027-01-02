@@ -585,7 +585,7 @@ public class DownloadService extends Service {
   if(new StatFs(root.getAbsolutePath()).getAvailableBytes()<bytes)throw new IOException("Недостаточно места для сохранения готового файла");
  }
  static File partialDir(Context c,String u,String fmt){
-  String key=UUID.nameUUIDFromBytes((Python.getInstance().getModule("downloader").callAttr("normalize",u).toString()+"\n"+fmt).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+  String key=UUID.nameUUIDFromBytes((Python.getInstance().getModule("engine_dispatcher").callAttr("normalize",u).toString()+"\n"+fmt).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
   return new File(new File(c.getFilesDir(),"partial"),key);
  }
  private void work(Worker w){
@@ -606,7 +606,7 @@ public class DownloadService extends Service {
    if(w.cancelled)throw new IOException("Загрузка отменена");
    if(!w.dir.isDirectory()&&!w.dir.mkdirs())throw new IOException("Не удалось создать папку загрузки");
    if(new StatFs(w.dir.getAbsolutePath()).getAvailableBytes()<RESERVE)throw new IOException("Мало места во внутренней памяти");
-   File f=new File(Python.getInstance().getModule("downloader").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true,j.subtitle).toString());
+   File f=new File(Python.getInstance().getModule("engine_dispatcher").callAttr("download",j.url,j.format,w.dir.getAbsolutePath(),new Callback(w),w.rateBytes(),w.retries,true,j.subtitle).toString());
    if(w.cancelled)throw new IOException("Загрузка отменена");
    w.beat("verify");
    try{

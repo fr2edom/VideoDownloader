@@ -88,8 +88,8 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='71'" release/APK-INFO.txt
-          grep -F "versionName='1.4.0-alpha03'" release/APK-INFO.txt
+          grep -F "versionCode='72'" release/APK-INFO.txt
+          grep -F "versionName='1.5.0-alpha01'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           # Validate compiled resource IDs, independent of APK entry filename deduplication.
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump resources release/VidLode.apk > "$RUNNER_TEMP/vidlode-resources.txt"
@@ -108,7 +108,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.4.0-alpha03
+          name: VidLode-1.5.0-alpha01
           path: release/
           if-no-files-found: error
 

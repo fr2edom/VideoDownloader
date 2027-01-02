@@ -62,7 +62,7 @@ public final class SearchService extends Service {
      send(reply,RUNTIME_CHECK,id,check,null);
      if(diagnose)data=new org.json.JSONObject().put("runtime",check).toString();
     }
-    if(!diagnose&&!cb.cancelled)data=Python.getInstance().getModule("downloader").callAttr("inspect",url,cb,probe).toString();
+    if(!diagnose&&!cb.cancelled)data=Python.getInstance().getModule("engine_dispatcher").callAttr("inspect",url,cb,probe).toString();
     if(data!=null&&data.length()>200000){data=null;reason="extractor_error";}
    }catch(Exception e){reason=cb.reason;}
    final String result=data,why=reason;
