@@ -23,7 +23,7 @@ final class DirectHttpDiagnostics {
   String[] p=raw.split("\\|",-1);
   if(p.length!=16||!"1".equals(p[0])||!one(p[1],"request","response","end")
    ||!one(p[2],"none","head","probe","transfer")||!one(p[3],"none","HEAD","GET")
-   ||number(p[4],599)<0||number(p[4],599)>0&&number(p[4],599)<100||number(p[5],6)<0
+   ||number(p[4],599)<0||number(p[4],599)>0&&number(p[4],599)<100||number(p[5],10)<0
    ||!one(p[6],"none","probe","resume")
    ||!field(p[7],"video/mp4","application/mp4","application/octet-stream","text/html","application/json","text/plain","video/webm","application/x-mpegurl","application/vnd.apple.mpegurl","application/dash+xml","other")
    ||!(field(p[8],"invalid")||number(p[8],MAX_SIZE)>=0)

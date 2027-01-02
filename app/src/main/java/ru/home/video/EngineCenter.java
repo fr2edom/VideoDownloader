@@ -138,7 +138,7 @@ final class EngineCenter {
       +"\nFFmpeg: не интегрирован в VidLode\nFFprobe: не интегрирован в VidLode"
       +bundleSummary(loaded,engine.optString("version"),info.optString("ejs_version"))
       +"\n\nHTTP Direct: "+(directLoaded?"Модуль загружен":"Модуль недоступен")+"\nВерсия HTTP Direct: "+version(direct.optString("version"))
-      +"\nАвтовыбор прямых HTTPS MP4 по ответу сервера, включая ссылки без расширения и до трёх безопасных перенаправлений. HLS/DASH — отдельные движки не интегрированы. Доступность файла проверяется отдельно.";
+      +"\nАвтовыбор прямых HTTPS MP4 по ответу сервера, включая ссылки без расширения и до десяти безопасных перенаправлений. HLS/DASH — отдельные движки не интегрированы. Доступность файла проверяется отдельно.";
    }catch(Exception e){
     details="Выбранный движок: yt-dlp\nСостояние: не удалось получить данные\nВерсии: нет проверенных данных"+bundleSummary(false,"","");
    }

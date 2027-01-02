@@ -182,7 +182,7 @@ class HttpTest(unittest.TestCase):
         self.responses=[head(),Response(200,PAYLOAD)]
         file=self.transfer()
         self.assertEqual(file.read_bytes(),PAYLOAD)
-        self.cb.engineSelected.assert_called_once_with("http-direct","1.0.2")
+        self.cb.engineSelected.assert_called_once_with("http-direct","1.0.3")
         self.cb.streamFinished.assert_called_once_with(0,len(PAYLOAD))
         self.cb.directStart.assert_called_once_with(0,len(PAYLOAD))
         self.cb.directBytes.assert_called_once_with(len(PAYLOAD))
@@ -354,9 +354,56 @@ class RedirectTest(unittest.TestCase):
         with self.assertRaises(http.DirectError):http.inspect(URL)
         self.assertEqual(len(self.requests),1)
         self.requests.clear()
-        self.responses=[self.redirect("/file"+str(i)+".mp4") for i in range(4)]
-        with self.assertRaises(http.DirectError):http.inspect(URL)
-        self.assertEqual(len(self.requests),4)
+        cb=Mock();cb.cancelled.return_value=False
+        self.responses=[self.redirect("/file"+str(i)+".mp4") for i in range(11)]
+        with self.assertRaises(http.DirectError) as err:http.inspect(URL,cb)
+        self.assertEqual(err.exception.detail,"redirect_limit")
+        self.assertEqual(len(self.requests),11)
+        end=cb.directDiagnostic.call_args_list[-1].args[0].split("|")
+        self.assertEqual(end[4:6],["302","10"])
+        self.assertEqual(end[15],"redirect_limit")
+
+    def test_ten_redirects_succeed(self):
+        cb=Mock();cb.cancelled.return_value=False
+        self.responses=[self.redirect("/file"+str(i)+".mp4") for i in range(10)]+[head()]
+        self.assertEqual(json.loads(http.inspect(URL,cb))["title"],"file9")
+        self.assertEqual(len(self.requests),11)
+        end=cb.directDiagnostic.call_args_list[-1].args[0].split("|")
+        self.assertEqual(end[4:6],["200","10"])
+        self.assertEqual(end[15],"success")
+
+    def test_head_and_range_get_share_redirect_budget(self):
+        cb=Mock();cb.cancelled.return_value=False
+        for extra in (False,True):
+            self.requests.clear()
+            self.responses=[self.redirect("/head"+str(i)) for i in range(6)]+[Response(405)]
+            self.responses += [self.redirect("/probe"+str(i)) for i in range(4+int(extra))]
+            if extra:
+                with self.assertRaises(http.DirectError) as err:http.inspect(URL,cb)
+                self.assertEqual(err.exception.detail,"redirect_limit")
+            else:
+                self.responses.append(Response(206,size=12,range_header=f"bytes 0-11/{len(PAYLOAD)}"))
+                self.assertEqual(json.loads(http.inspect(URL,cb))["formats"][0]["size"],len(PAYLOAD))
+            self.assertEqual(len(self.requests),12)
+            end=cb.directDiagnostic.call_args_list[-1].args[0].split("|")
+            self.assertEqual(end[2:7],["probe","GET","302" if extra else "206","10","probe"])
+            self.assertEqual(end[15],"redirect_limit" if extra else "success")
+
+    def test_unsafe_destination_still_blocked_in_long_chain(self):
+        self.responses=[self.redirect("/file"+str(i)+".mp4") for i in range(8)]
+        self.responses.append(self.redirect("http://media.example.org/blocked.mp4"))
+        with self.assertRaises(http.DirectError) as err:http.inspect(URL)
+        self.assertEqual(err.exception.detail,"redirect_target_rejected")
+        self.assertEqual(len(self.requests),9)
+        self.assertTrue(all(u.startswith("https://") for u,_,_ in self.requests))
+
+    def test_cancel_between_redirects(self):
+        cb=Mock()
+        cb.cancelled.side_effect=lambda:len(self.requests)>=1
+        self.responses=[self.redirect("/next.mp4"),head()]
+        with self.assertRaises(http.DirectError) as err:http.inspect(URL,cb)
+        self.assertEqual(err.exception.detail,"cancelled")
+        self.assertEqual(len(self.requests),1)
 
     def test_no_transfer_redirect_or_if_range_forwarding(self):
         self.responses=[self.redirect("https://cdn.example.org/file.mp4")]

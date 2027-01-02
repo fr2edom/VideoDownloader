@@ -24,8 +24,8 @@ from source_policy import direct_link
 from rate_pacing import LiveRate
 
 ENGINE_ID = "http-direct"
-__version__ = "1.0.2"
-MAX_REDIRECTS = 3
+__version__ = "1.0.3"
+MAX_REDIRECTS = 10
 MAX_SIZE = 1 << 40
 CHUNK = 64 * 1024
 RESERVE = 64 * 1024 * 1024
@@ -185,8 +185,13 @@ def _request_once(url, method, headers=None):
 def _open(url, method, headers=None, allow_redirect=True, trace=None, stage="head"):
     current = normalize(url)
     seen = {current}
-    for hop in range(MAX_REDIRECTS+1):
-        if trace: trace.request(stage,method,headers)
+    # The same trace spans HEAD and its optional range-GET fallback, so the
+    # redirect budget is shared rather than reset for each metadata method.
+    remaining = MAX_REDIRECTS-(trace.redirects if trace is not None else 0)
+    for hop in range(remaining+1):
+        if trace:
+            _cancel(trace.callback)
+            trace.request(stage,method,headers)
         with _request_once(current,method,headers) as response:
             if trace: trace.response(response)
             if response.status not in (301,302,303,307,308):
@@ -196,7 +201,7 @@ def _open(url, method, headers=None, allow_redirect=True, trace=None, stage="hea
             location = _header(response,"Location")
             if not allow_redirect: raise DirectError("permanent","redirect_disabled")
             if not location: raise DirectError("permanent","redirect_location_missing")
-            if hop == MAX_REDIRECTS: raise DirectError("permanent","redirect_limit")
+            if hop == remaining: raise DirectError("permanent","redirect_limit")
             try:
                 target = normalize(urljoin(current,location))
             except (DirectError,ValueError):
