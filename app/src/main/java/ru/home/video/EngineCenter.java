@@ -51,7 +51,7 @@ final class EngineCenter {
   link.setHint("HTTPS-ссылка на видео");sources.addView(link,new LinearLayout.LayoutParams(-1,-2));
   probe=BrandUi.button(a,"Проверить ссылку",R.drawable.ui_search,true);
   stop=BrandUi.button(a,"Отменить",R.drawable.ui_close,false);sources.addView(BrandUi.actions(a,probe,stop));
-  sourceView=BrandUi.text(a,"Не проверено. Результаты текущего сеанса. Другие источники остаются непроверенными.",14,BrandUi.TEXT,false);
+  sourceView=BrandUi.text(a,"Доступность источников: не проверено. Результаты текущего сеанса. Другие источники остаются непроверенными.",14,BrandUi.TEXT,false);
   sourceView.setPadding(0,a.dp(10),0,0);sourceView.setTextIsSelectable(true);sources.addView(sourceView);
   probe.setOnClickListener(v->probe());stop.setOnClickListener(v->{cancelled=true;stop.setEnabled(false);sourceView.setText("Отмена проверки…");});
   LinearLayout update=BrandUi.card(a,body);BrandUi.heading(a,update,"Обновление движка");
@@ -110,7 +110,7 @@ final class EngineCenter {
   },"VidLode-engine-info").start();
  }
  private String sourceReport(){
-  if(results.isEmpty())return "Не проверено. Результаты текущего сеанса.";
+  if(results.isEmpty())return "Доступность источников: не проверено. Результаты текущего сеанса.";
   return android.text.TextUtils.join("\n\n",results.values());
  }
  private void recordProbe(String label,String reason,int count,String engineVersion){

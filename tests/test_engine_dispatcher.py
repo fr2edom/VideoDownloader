@@ -159,6 +159,18 @@ class EngineIntegrationTest(unittest.TestCase):
         self.assertNotIn("getStackTrace",self.center)
         self.assertNotIn("getString(\"url\")",self.center)
 
+    def test_explicit_engine_probe_reuses_search_gate_and_skips_size_probes(self):
+        self.assertIn("final int generation=beginSearch(false,1)",self.activity)
+        self.assertIn("SearchClient.inspect(this,link,0,deadline,cancelled",self.activity)
+        self.assertIn("finishSearch(generation,outcome)",self.activity)
+        self.assertIn("SearchDiagnostics.operationPreflight(url)",self.center)
+        self.assertIn("a.startEngineProbe(url,()->cancelled||closed",self.center)
+        self.assertIn("EngineCheckPolicy.probeStatus(reason,count)",self.center)
+        payload=self.center.split("final String payload=",1)[1].split("exporting=true",1)[0]
+        self.assertNotIn("link.getText()",payload)
+        self.assertNotIn("url",payload)
+
+
 
 if __name__ == "__main__":
     unittest.main()
