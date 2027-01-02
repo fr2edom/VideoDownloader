@@ -449,3 +449,13 @@ Control source tree: bea8aa94fc5ed42357796d7c57f5ce93cb2263d7, build fix3/versio
 - Initial CI run 53244604548: regression and policy tests passed; Java app compilation found one remaining queuedState caller in StatsScreen. Update the caller to pass activity context, so detailed statistics uses the same schedule-wait state as queue and widgets; rebuild before distribution.
 
 - Verified CI run 53244879783, job 164888434652, source 807de8842216fb23d23446c2709ca7620fd2589c: 236 Python regression tests passed, Java queue tests passed including 44/44 SchedulePolicy and 101/101 AutomationPolicy checks. Signed build succeeded; package ru.home.vidlode, versionCode 69, versionName 1.4.0-alpha02. Signer certificate SHA-256 unchanged: 0421a5bef7fa2153240054ef6ca4a540a4650601aa13e5e3324b09e0d94779fa. Artifact 18443193977 (VidLode-1.4.0-alpha02), 24629247 bytes, not expired. Actual Android alarm delivery, service lifetime, network/power transitions and data preservation require device acceptance.
+
+- 2027-01-02: user reported successful on-device acceptance of 1.4.0-alpha02, 37/37 checks (schedule, power/network conditions, background behavior, data retention and existing features). Separately reported that the Samsung One UI exact-alarm permission screen displayed Android's default app icon instead of the VidLode bird. The icon remains an outstanding visual defect; user authorized the next increment.
+
+## 1.4.0-alpha02-fix1 (versionCode 70) — branded system application icon
+
+- Separate the system ApplicationInfo icon and roundIcon from the adaptive launcher icon. Reuse the existing branded raster asset byte-for-byte at all five densities under ic_vidlode_app; explicitly retain the original ic_launcher adaptive icon on the launcher activity, including its v33 monochrome layer. No new artwork, activity aliases, runtime services, permissions, notification styling, scheduler or data changes. The screenshot confirms the default icon symptom; the precise One UI rendering/cache cause is not established. Correct rendering on the exact-alarm screen, app info, permission settings, launcher and share menu requires device acceptance. Dynamic multi-state icon feature remains planned, not implemented in this fix.
+- Add four offline application-icon contract tests and update the existing launcher preservation check; check packaged icon paths in CI. Package ID and signing config unchanged. CI and device acceptance pending.
+- User's installation convention: keep VidLode APK/artifacts/logs under Download/VidLode/ (version-specific subdirectories; do not create sibling project-version folders in Download).
+
+- Local targeted icon tests: 8/8 passed (four new package icon checks and four notification/launcher checks). Full signed CI pending.

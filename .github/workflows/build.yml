@@ -87,9 +87,12 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='69'" release/APK-INFO.txt
-          grep -F "versionName='1.4.0-alpha02'" release/APK-INFO.txt
+          grep -F "versionCode='70'" release/APK-INFO.txt
+          grep -F "versionName='1.4.0-alpha02-fix1'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
+          # Verify that the final APK declares a non-framework application icon.
+          grep -E "application-icon-[0-9]+:'[^']*ic_vidlode_app\.png'" release/APK-INFO.txt
+          grep -E "launchable-activity:.*icon='[^']*ic_launcher[^']*'" release/APK-INFO.txt
           grep -F "launchable-activity: name='ru.home.video.MainActivity'" release/APK-INFO.txt
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libmp3lame.so'
           unzip -l release/VidLode.apk | grep -F 'lib/arm64-v8a/libvidlode_mp3.so'
@@ -103,7 +106,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.4.0-alpha02
+          name: VidLode-1.4.0-alpha02-fix1
           path: release/
           if-no-files-found: error
 

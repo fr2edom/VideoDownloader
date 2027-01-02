@@ -39,8 +39,9 @@ class NotificationIconTest(unittest.TestCase):
     def test_launcher_icon_unchanged(self):
         manifest = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         app = manifest.find("application")
-        self.assertEqual(app.attrib[ANDROID + "icon"], "@mipmap/ic_launcher")
-        self.assertEqual(app.attrib[ANDROID + "roundIcon"], "@mipmap/ic_launcher")
+        launcher = next(activity for activity in app.findall("activity")
+                        if activity.attrib[ANDROID + "name"] == "ru.home.video.MainActivity")
+        self.assertEqual(launcher.attrib[ANDROID + "icon"], "@mipmap/ic_launcher")
 
 
 if __name__ == "__main__":
