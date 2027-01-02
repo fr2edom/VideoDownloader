@@ -126,7 +126,19 @@ final class StatsScreen {
   line("Контейнер",known(metadata.optString("container")),b);String w=metadata.optString("width"),h=metadata.optString("height");line("Разрешение",!w.isEmpty()&&!h.isEmpty()?w+" × "+h:"Нет данных",b);
   line("Частота кадров",metadata.optString("fps").isEmpty()?"Нет данных":metadata.optString("fps")+" FPS",b);line("Продолжительность",fmtDuration(metadata.optString("duration")),b);line("Видеокодек",known(metadata.optString("video")),b);line("Аудиокодек",known(metadata.optString("audio")),b);
   long bitrate=metadata.optLong("bitrate",0);line("Средний битрейт",bitrate>0?String.format(Locale.US,"%.2f Мбит/с",bitrate/1_000_000.0):"Нет данных",b);
-  title("Параметры загрузки",b);line("Последний тип соединения",known(t.transport),b);line("Последний приоритет",known(t.priority),b);
+  title("Параметры загрузки",b);
+  EngineTrace engine=record!=null?EngineTrace.decode(record.optString("engineTrace")):metrics.engineTrace();
+  if(record!=null&&record.optBoolean("localConversion"))line("Движок загрузки","Не применимо — локальная конвертация",b);
+  else{
+   line("Движок загрузки",engine.selected?"yt-dlp":"Нет данных",b);
+   line("Последняя зафиксированная версия",known(engine.last),b);
+   if(engine.selected&&engine.changed){
+    line("Первая зафиксированная версия",known(engine.first),b);
+    line("Смена версий","Зафиксированы разные версии в рабочих сессиях",b);
+   }
+   if(engine.partial&&engine.selected)line("Учёт движка","Неполный — часть сессий или версий не зафиксирована",b);
+  }
+  line("Последний тип соединения",known(t.transport),b);line("Последний приоритет",known(t.priority),b);
   line("Последний общий лимит",t.global>=0?ByteFormat.limit(t.global):"Нет данных",b);line("Последний индивидуальный лимит",t.individual>=0?ByteFormat.limit(t.individual):"Нет данных",b);
   title("Хронология и изменения лимитов",b);
   if(t.eventCount>t.events.size())line("Показано","Последние "+t.events.size()+" из "+t.eventCount+" событий",b);

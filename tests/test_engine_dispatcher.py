@@ -49,6 +49,28 @@ class EngineDispatcherTest(unittest.TestCase):
         self.backend.download.assert_called_once_with(*args)
         self.load.assert_called_once_with("downloader")
 
+    def test_actual_backend_selection_is_reported_before_download(self):
+        callback = Mock()
+        def execute(*args):
+            callback.engineSelected.assert_called_once_with("yt-dlp","2026.12.12")
+            return "/partial/result.mp4"
+        self.backend.download.side_effect = execute
+        self.assertEqual(ed.download("url","format","directory",callback),"/partial/result.mp4")
+        self.load.assert_called_once_with("downloader")
+
+    def test_telemetry_failure_does_not_change_download(self):
+        callback = Mock()
+        callback.engineSelected.side_effect = RuntimeError("error")
+        self.backend.download.return_value = "/partial/result.mp4"
+        self.assertEqual(ed.download("url","format","directory",callback),"/partial/result.mp4")
+        self.backend.download.assert_called_once()
+
+    def test_untrusted_backend_version_is_not_recorded(self):
+        callback = Mock()
+        self.backend.__version__ = "https://private/token"
+        ed.download("url","format","directory",callback)
+        callback.engineSelected.assert_called_once_with("yt-dlp","")
+
     def test_download_defaults_preserved(self):
         callback = object()
         ed.download("url","format","directory",callback)
@@ -165,11 +187,29 @@ class EngineIntegrationTest(unittest.TestCase):
         self.assertIn("finishSearch(generation,outcome)",self.activity)
         self.assertIn("SearchDiagnostics.operationPreflight(url)",self.center)
         self.assertIn("a.startEngineProbe(url,()->cancelled||closed",self.center)
-        self.assertIn("EngineCheckPolicy.probeStatus(reason,count)",self.center)
+        self.assertIn("EngineCheckPolicy.probeStatus(r.reason,r.formats)",self.center)
         payload=self.center.split("final String payload=",1)[1].split("exporting=true",1)[0]
         self.assertNotIn("link.getText()",payload)
         self.assertNotIn("url",payload)
 
+    def test_history_and_diagnostics_are_separate_and_allowlisted(self):
+        base = ROOT / "app/src/main/java/ru/home/video"
+        store = (base / "EngineDiagnosticsStore.java").read_text(encoding="utf-8")
+        metrics = (base / "MetricsStore.java").read_text(encoding="utf-8")
+        history = (base / "HistoryStore.java").read_text(encoding="utf-8")
+        stats = (base / "StatsScreen.java").read_text(encoding="utf-8")
+        self.assertIn("EngineDiagnosticsStore.load(a)", self.center)
+        self.assertIn("EngineDiagnosticsStore.clear(a)", self.center)
+        self.assertIn("EngineProbeResult.create(",store)
+        self.assertNotIn('.put("url"',store)
+        self.assertNotIn('.put("title"',store)
+        self.assertIn('public void engineSelected(String id,String version)',self.service)
+        self.assertIn('w.stats.engineTrace().encode()',self.service)
+        self.assertIn('putString("engine:"+taskId',metrics)
+        self.assertIn('remove("engine:"+taskId)',metrics)
+        self.assertIn('.put("engineTrace",EngineTrace.decode(engineTrace).encode())',history)
+        self.assertIn('EngineTrace.decode(record.optString("engineTrace"))',stats)
+        self.assertIn('record.optBoolean("localConversion")',stats)
 
 
 if __name__ == "__main__":

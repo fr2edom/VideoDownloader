@@ -17,6 +17,18 @@ final class EngineCheckPolicy {
    return date.toEpochDay()*1000000L+(m.group(4)==null?0:Integer.parseInt(m.group(4)));
   }catch(RuntimeException e){return -1;}
  }
+ static String versionToken(String v){
+  return v!=null&&v.matches("[A-Za-z0-9][A-Za-z0-9._+\\-]{0,79}")?v:"";
+ }
+ static boolean knownSourceLabel(String label){
+  if(label==null)return false;
+  switch(label){
+   case "VK Клипы":case "VK Видео (тип ссылки: видео)":case "VK Видео (тип ссылки: другой)":
+   case "OK Клипы":case "OK Видео (тип ссылки: видео)":case "OK Видео (тип ссылки: другой)":
+   case "RuTube":case "Vimeo":case "TikTok":case "YouTube":case "Dailymotion":case "Неизвестный источник":return true;
+   default:return false;
+  }
+ }
  static boolean validTag(String tag){return releaseNumber(tag)>=0;}
  static String updateStatus(String installed,String latest){
   long local=releaseNumber(installed),remote=releaseNumber(latest);

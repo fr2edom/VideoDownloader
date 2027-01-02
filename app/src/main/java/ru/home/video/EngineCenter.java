@@ -2,6 +2,10 @@ package ru.home.video;
 
 import android.app.Dialog;
 import android.content.ContentValues;
+import android.content.ClipboardManager;
+import android.content.ClipData;
+import android.content.Context;
+import android.os.SystemClock;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.MediaStore;
@@ -21,16 +25,17 @@ import java.util.Locale;
 final class EngineCenter {
  private final MainActivity a;
  private final Dialog dialog;
- private final Button refresh,export,probe,stop,updateCheck,releaseNotes;
- private final TextView versionView,sourceView,updateView;
+ private final Button refresh,export,probe,stop,updateCheck,releaseNotes,paste,clear;
+ private final TextView versionView,probeState,updateView;
+ private final LinearLayout sourceResults;
  private final EditText link;
- private final LinkedHashMap<String,String> results=new LinkedHashMap<>();
+ private final LinkedHashMap<String,EngineProbeResult> results;
  private boolean loading,exporting,probing,checkingUpdate;
  private volatile boolean cancelled,closed;
  private String inventory="",installed="",updateReport="Не проверено. Канал: стабильный.";
 
  private EngineCenter(MainActivity activity){
-  a=activity;
+  a=activity;results=EngineDiagnosticsStore.load(a);
   dialog=new Dialog(a,android.R.style.Theme_Material_NoActionBar);
   LinearLayout root=BrandUi.column(a);root.setBackgroundColor(BrandUi.BACKGROUND);BrandUi.insets(root);
   root.addView(BrandUi.header(a,"Движки загрузки"));
@@ -51,9 +56,13 @@ final class EngineCenter {
   link.setHint("HTTPS-ссылка на видео");sources.addView(link,new LinearLayout.LayoutParams(-1,-2));
   probe=BrandUi.button(a,"Проверить ссылку",R.drawable.ui_search,true);
   stop=BrandUi.button(a,"Отменить",R.drawable.ui_close,false);sources.addView(BrandUi.actions(a,probe,stop));
-  sourceView=BrandUi.text(a,"Доступность источников: не проверено. Результаты текущего сеанса. Другие источники остаются непроверенными.",14,BrandUi.TEXT,false);
-  sourceView.setPadding(0,a.dp(10),0,0);sourceView.setTextIsSelectable(true);sources.addView(sourceView);
-  probe.setOnClickListener(v->probe());stop.setOnClickListener(v->{cancelled=true;stop.setEnabled(false);sourceView.setText("Отмена проверки…");});
+  paste=BrandUi.button(a,"Вставить ссылку",R.drawable.ui_clipboard,false);
+  clear=BrandUi.button(a,"Очистить результаты",R.drawable.ui_trash,false);
+  LinearLayout extra=BrandUi.actions(a,paste,clear);extra.setPadding(0,a.dp(6),0,0);sources.addView(extra);
+  probeState=BrandUi.text(a,"",14,BrandUi.MUTED,false);probeState.setPadding(0,a.dp(8),0,0);sources.addView(probeState);
+  sourceResults=BrandUi.column(a);sources.addView(sourceResults);renderResults();
+  paste.setOnClickListener(v->pasteLink());clear.setOnClickListener(v->clearResults());
+  probe.setOnClickListener(v->probe());stop.setOnClickListener(v->{cancelled=true;stop.setEnabled(false);probeState.setText("Отмена проверки…");});
   LinearLayout update=BrandUi.card(a,body);BrandUi.heading(a,update,"Обновление движка");
   update.addView(BrandUi.text(a,"Стабильный канал yt-dlp. Установка только в составе подписанного APK VidLode.",14,BrandUi.MUTED,false));
   updateCheck=BrandUi.button(a,"Проверить обновления",R.drawable.ui_refresh,true);
@@ -70,7 +79,7 @@ final class EngineCenter {
  }
  static void show(MainActivity activity){new EngineCenter(activity);}
  private static String version(String v){
-  return v!=null&&v.matches("[A-Za-z0-9][A-Za-z0-9._+\\-]{0,79}")?v:"Нет проверенных данных";
+  String safe=EngineCheckPolicy.versionToken(v);return safe.isEmpty()?"Нет проверенных данных":safe;
  }
  private static String now(){return new SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(new Date());}
  private boolean visible(){return !closed&&dialog.isShowing()&&!a.isFinishing()&&!a.isDestroyed();}
@@ -78,7 +87,7 @@ final class EngineCenter {
   boolean ready=!loading&&!probing&&!checkingUpdate&&!exporting;
   refresh.setEnabled(ready);export.setEnabled(ready&&!inventory.isEmpty());
   probe.setEnabled(ready);link.setEnabled(!probing);stop.setEnabled(probing&&!cancelled);
-  updateCheck.setEnabled(ready);
+  paste.setEnabled(ready);clear.setEnabled(ready&&!results.isEmpty());updateCheck.setEnabled(ready);
  }
  private void refresh(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
@@ -109,31 +118,77 @@ final class EngineCenter {
    });
   },"VidLode-engine-info").start();
  }
- private String sourceReport(){
-  if(results.isEmpty())return "Доступность источников: не проверено. Результаты текущего сеанса.";
-  return android.text.TextUtils.join("\n\n",results.values());
+ private static String date(long at){return new SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(new Date(at));}
+ private static String duration(long ms){return String.format(Locale.getDefault(),"%.2f с",ms/1000.0);}
+ private String resultText(EngineProbeResult r){
+  return EngineCheckPolicy.probeStatus(r.reason,r.formats)+"\nДвижок: yt-dlp "+version(r.version)
+    +"\nВремя результата: "+date(r.time)+"\nДлительность проверки: "+duration(r.elapsed);
  }
- private void recordProbe(String label,String reason,int count,String engineVersion){
-  results.put(label,label+"\n"+EngineCheckPolicy.probeStatus(reason,count)
-   +"\nДвижок: yt-dlp "+version(engineVersion)+"\nВремя результата: "+now());
-  sourceView.setText(sourceReport());controls();
+ private String sourceReport(){
+  if(results.isEmpty())return "Доступность источников: не проверено.";
+  StringBuilder out=new StringBuilder();
+  for(EngineProbeResult r:results.values()){
+   if(out.length()>0)out.append("\n\n");
+   out.append(r.label).append(" — ").append(r.state()).append('\n').append(resultText(r));
+  }
+  return out.toString();
+ }
+ private void renderResults(){
+  sourceResults.removeAllViews();
+  if(results.isEmpty()){
+   sourceResults.addView(BrandUi.text(a,"Доступность источников: не проверено",14,BrandUi.MUTED,false));return;
+  }
+  sourceResults.addView(BrandUi.text(a,"Последние результаты по источникам (сохранены локально)",13,BrandUi.MUTED,false));
+  for(EngineProbeResult r:results.values()){
+   LinearLayout item=BrandUi.column(a);item.setPadding(a.dp(10),a.dp(9),a.dp(10),a.dp(9));
+   item.setBackground(BrandUi.rounded(a,BrandUi.BACKGROUND,10));
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=a.dp(7);sourceResults.addView(item,lp);
+   item.addView(BrandUi.text(a,r.label,14,BrandUi.TEXT,true));
+   int color="success".equals(r.reason)?BrandUi.PRIMARY:"cancelled".equals(r.reason)?BrandUi.MUTED:0xffef7777;
+   TextView state=BrandUi.text(a,r.state(),14,color,true);state.setPadding(0,a.dp(4),0,a.dp(4));item.addView(state);
+   TextView text=BrandUi.text(a,resultText(r),13,BrandUi.TEXT,false);text.setTextIsSelectable(true);item.addView(text);
+  }
+ }
+ private void recordProbe(String label,String reason,int count,String engineVersion,long started){
+  EngineProbeResult item=EngineProbeResult.create(label,reason,count,engineVersion,System.currentTimeMillis(),SystemClock.elapsedRealtime()-started);
+  if(item!=null){results.put(label,item);EngineDiagnosticsStore.save(a,results);}
+  probeState.setText("");renderResults();controls();
+ }
+ private void pasteLink(){
+  try{
+   ClipboardManager manager=(ClipboardManager)a.getSystemService(Context.CLIPBOARD_SERVICE);
+   ClipData clip=manager==null?null:manager.getPrimaryClip();
+   CharSequence value=clip==null||clip.getItemCount()==0?null:clip.getItemAt(0).getText();
+   if(value!=null&&value.length()>0){link.setText(value);link.setSelection(link.length());return;}
+  }catch(RuntimeException ignored){}
+  Toast.makeText(a,"В буфере обмена нет текста",Toast.LENGTH_SHORT).show();
+ }
+ private void clearResults(){
+  if(results.isEmpty()||probing||loading||checkingUpdate||exporting)return;
+  new android.app.AlertDialog.Builder(a).setTitle("Очистить диагностику?")
+   .setMessage("Будут удалены только сохранённые результаты диагностики источников.")
+   .setPositiveButton("Очистить",(d,w)->{
+    if(!visible()||probing||loading||checkingUpdate||exporting)return;
+    EngineDiagnosticsStore.clear(a);results.clear();probeState.setText("");renderResults();controls();
+   }).setNegativeButton("Отмена",null).show();
  }
  private void probe(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
+  final long startedAt=SystemClock.elapsedRealtime();
   final String url=link.getText().toString().trim(),label=EngineCheckPolicy.sourceLabel(url),engineVersion=installed;
   String rejected=SearchDiagnostics.operationPreflight(url);
-  if(!rejected.isEmpty()){recordProbe(label,rejected,0,engineVersion);return;}
+  if(!rejected.isEmpty()){recordProbe(label,rejected,0,engineVersion,startedAt);return;}
   if(engineVersion.isEmpty()||"Нет проверенных данных".equals(engineVersion)){
    Toast.makeText(a,"Сначала обновите локальные сведения о движке",Toast.LENGTH_LONG).show();return;
   }
   cancelled=false;probing=true;
   boolean started=a.startEngineProbe(url,()->cancelled||closed,(reason,count)->{
    probing=false;
-   if(visible())recordProbe(label,reason,count,engineVersion);
+   if(visible())recordProbe(label,reason,count,engineVersion,startedAt);
   });
   if(!started){probing=false;Toast.makeText(a,"Дождитесь завершения текущего поиска",Toast.LENGTH_SHORT).show();controls();return;}
   ((android.view.inputmethod.InputMethodManager)a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(link.getWindowToken(),0);
-  link.clearFocus();sourceView.setText("Проверка "+label+"… до 60 секунд.");controls();
+  link.clearFocus();probeState.setText("Проверка "+label+"… до 60 секунд.");controls();
  }
  private void checkUpdate(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
@@ -151,7 +206,7 @@ final class EngineCenter {
  private void saveReport(){
   if(inventory.isEmpty()||loading||probing||checkingUpdate||exporting)return;
   final String payload="VidLode "+BuildConfig.VERSION_NAME+" — сведения о движках\n"+inventory
-   +"\n\nДиагностика источников (текущий сеанс)\n"+sourceReport()
+   +"\n\nДиагностика источников (последние сохранённые результаты)\n"+sourceReport()
    +"\n\nОбновление движка\n"+updateReport+"\nРежим обновления: подписанный APK\n";
   exporting=true;controls();
   new Thread(()->{

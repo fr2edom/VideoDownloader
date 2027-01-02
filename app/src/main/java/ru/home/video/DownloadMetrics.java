@@ -6,6 +6,16 @@ import java.util.ArrayDeque;
 final class DownloadMetrics {
     private final long[] loaded = new long[2], total = new long[2], previous = {-1,-1};
     private DownloadTimeline timeline=new DownloadTimeline();
+    private EngineTrace engine=new EngineTrace();
+    synchronized void restoreEngineTrace(String raw){engine=EngineTrace.decode(raw);}
+    synchronized EngineTrace engineTrace(){return engine;}
+    synchronized void markPriorEngineSessions(){if(!engine.selected&&(timeline.firstStart>0||elapsed>0))engine=engine.legacy();}
+    synchronized void engineSelected(String id,String version,long wall){
+        EngineTrace prior=engine;
+        engine=engine.observe(id,version);
+        if(engine.selected&&(!prior.selected||!prior.last.equals(engine.last)))
+            timeline.event(wall,"Движок: yt-dlp "+(engine.last.isEmpty()?"версия неизвестна":engine.last));
+    }
     synchronized void initializeTimeline(long now,boolean fresh,boolean paused){timeline.initialize(now,fresh,paused);}
     synchronized void recoverTimeline(long now){timeline.recover(now);}
     synchronized void startTimeline(long now){timeline.startSession(now);}

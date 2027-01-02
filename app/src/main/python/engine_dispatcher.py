@@ -25,8 +25,18 @@ class YtDlpEngine:
 
     def download(self, url, fmt, directory, callback, rate_limit=0,
                  retry_limit=10, live_rate=False, subtitle=""):
-        return self._backend().download(url, fmt, directory, callback, rate_limit,
-                                        retry_limit, live_rate, subtitle)
+        backend = self._backend()
+        # Provenance is recorded only at actual backend dispatch, never at
+        # queue admission or by consulting a later installed APK.
+        try:
+            selected = getattr(callback, "engineSelected", None)
+            if selected is not None:
+                selected(self.engine_id, _version(getattr(backend, "__version__", None)))
+        except Exception:
+            # Telemetry must not obstruct the existing download path.
+            pass
+        return backend.download(url, fmt, directory, callback, rate_limit,
+                                retry_limit, live_rate, subtitle)
 
     def describe(self):
         try:

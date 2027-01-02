@@ -107,7 +107,7 @@ public class DownloadService extends Service {
   volatile String phase="formats",detail="Подготовка загрузки",failure="",stopReason="",recoveryKind="",failureKind="unknown";
   Worker(DownloadService service,QueueStore.Job j,File dir,int retries,long serial){
    owner=service;job=j;this.dir=dir;this.retries=retries;this.serial=serial;
-   rateKiB=j.rateKiB;stats=MetricsStore.load(service,j.taskId);long wall=System.currentTimeMillis();stats.initializeTimeline(wall,false,false);stats.recoverTimeline(wall);stats.startTimeline(wall);stats.parameters(wall,globalRateKiB,rateKiB,QueuePriority.label(j.priority),service.connectionType());
+   rateKiB=j.rateKiB;stats=MetricsStore.load(service,j.taskId);long wall=System.currentTimeMillis();stats.initializeTimeline(wall,false,false);stats.recoverTimeline(wall);stats.markPriorEngineSessions();stats.startTimeline(wall);stats.parameters(wall,globalRateKiB,rateKiB,QueuePriority.label(j.priority),service.connectionType());
    DownloadMetrics.Snapshot saved=stats.snapshot(SystemClock.elapsedRealtime());percent=Math.min(99,Math.max(0,saved.percent()));unknown=saved.total<=0;
   }
   synchronized boolean cancel(String reason){
@@ -446,6 +446,9 @@ public class DownloadService extends Service {
   Callback(Worker w){this.w=w;}
   public String javascriptRuntime(){return new File(getApplicationInfo().nativeLibraryDir,"libvidlode_qjs.so").getAbsolutePath();}
   private void checkpoint(boolean force){long now=SystemClock.elapsedRealtime();if(force||now-lastCheckpoint>=5000){lastCheckpoint=now;MetricsStore.save(DownloadService.this,w.job.taskId,w.stats,now,false);}}
+  public void engineSelected(String id,String version){
+   w.stats.engineSelected(id,version,System.currentTimeMillis());checkpoint(true);
+  }
   public void configure(boolean paired,long video,long audio){this.paired=paired;w.stats.configure(paired,video,audio);checkpoint(true);}
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
@@ -645,7 +648,7 @@ public class DownloadService extends Service {
     }
     if(folder.isEmpty()){ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.IS_PENDING,0);if(subtitleDest!=null&&getContentResolver().update(subtitleDest,cv,null,null)<=0)throw new IOException("Не удалось опубликовать субтитры");if(getContentResolver().update(dest,cv,null,null)<=0&&subtitleDest!=null)throw new IOException("Не удалось опубликовать медиа");}
     if(bundle!=null){bundle.verifyFile(dest,actualName);bundle.verifyFile(subtitleDest,subtitleName);}
-    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,actualName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId,spec,j.format,j.subtitle,subtitleDest,subtitleName,bundle==null?"":bundle.name,bundle==null?"":bundle.directoryUri());
+    long now=SystemClock.elapsedRealtime();w.stats.stop(now);w.stats.endTimeline("done",System.currentTimeMillis());HistoryStore.add(this,dest,actualName,f.length(),w.stats.snapshot(now).elapsed,j.url,j.recordId,j.taskId,j.videoId,w.stats.encode(now),fileMetadata,j.categoryId,spec,j.format,j.subtitle,subtitleDest,subtitleName,bundle==null?"":bundle.name,bundle==null?"":bundle.directoryUri(),w.stats.engineTrace().encode());
     published=true;w.detail="Сохранено";w.percent=100;finishMessage("Сохранено: "+outputName);
    }finally{PUBLICATION_LOCK.unlock();}
   }catch(Exception e){
