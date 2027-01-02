@@ -87,7 +87,7 @@ final class StatsScreen {
   // The graph and report are a consistent on-demand snapshot. Never infer historic values from current settings.
   String name=record!=null?record.optString("name"):job.title;title(name,b);
   boolean basic=record==null||!record.optString("metrics").isEmpty();
-  line("Состояние",record!=null?"Завершено":DownloadService.isRunning(job.taskId)?"Активно":DownloadService.queuedState(job,QueueStore.paused(a)),b);
+  line("Состояние",record!=null?"Завершено":DownloadService.isRunning(job.taskId)?"Активно":DownloadService.queuedState(a,job,QueueStore.paused(a)),b);
   line("Источник",sourceName(record!=null?record.optString("url"):job.url),b);String category;try{category=record!=null?record.optString("category"):HistoryStore.categoryName(a,job.categoryId);}catch(RuntimeException e){category="Нет данных";}line("Категория",category.isEmpty()?"Без категории":category,b);
   line(record!=null?"Размер готового файла":"Оценочный размер",record!=null?ByteFormat.size(record.optLong("bytes",-1)):ByteFormat.selectionSize(m.total>0?m.total:job.estimatedBytes,m.total<=0||m.total==job.estimatedBytes?job.sizeKind:"estimate"),b);
   line("Получено",basic?ByteFormat.size(m.loaded):"Нет данных",b);
