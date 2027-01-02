@@ -411,16 +411,32 @@ public class MainActivity extends Activity {
   return "Лимит: "+(bytes==0?"без ограничения":ByteFormat.rate(bytes))+(job.rateKiB>0?" · индивидуальный: "+ByteFormat.limit(job.rateKiB):"");
  }
  void automationSettings(){
-  LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(16),dp(8),dp(16),dp(8));
-  CheckBox wifi=new CheckBox(this);wifi.setText("Только Wi-Fi");wifi.setChecked(QueueStore.prefs(this).getBoolean(DownloadService.WIFI_ONLY,false));panel.addView(wifi);
-  CheckBox power=new CheckBox(this);power.setText("Только при подключённом питании");power.setChecked(QueueStore.prefs(this).getBoolean(DownloadService.POWER_ONLY,false));panel.addView(power);
-  panel.addView(text("При нарушении условия загрузки переходят в ожидание. Если включены оба условия, должны выполняться оба. Поиск видео не ограничивается. Возобновление происходит при работающей службе очереди; ручная пауза сохраняется.",13));
-  android.app.AlertDialog d=dialog().setTitle("Условия загрузки").setView(panel).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create();
+  android.content.SharedPreferences prefs=QueueStore.prefs(this);
+  ScrollView scroll=new ScrollView(this);
+  LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(16),dp(8),dp(16),dp(12));scroll.addView(panel);
+  CheckBox wifi=new CheckBox(this);wifi.setText("Только Wi-Fi");wifi.setChecked(prefs.getBoolean(DownloadService.WIFI_ONLY,false));panel.addView(wifi);
+  CheckBox power=new CheckBox(this);power.setText("Только при подключённом питании");power.setChecked(prefs.getBoolean(DownloadService.POWER_ONLY,false));panel.addView(power);
+  CheckBox battery=new CheckBox(this);battery.setText("Минимальный заряд аккумулятора");battery.setChecked(prefs.getBoolean(DownloadService.BATTERY_MIN_ENABLED,false));panel.addView(battery);
+  int previous=AutomationPolicy.minBattery(prefs.getInt(DownloadService.BATTERY_MIN,AutomationPolicy.DEFAULT_MIN_BATTERY));
+  TextView minimumLabel=text("Заряд не ниже "+previous+"%",15);panel.addView(minimumLabel);
+  SeekBar minimum=new SeekBar(this);minimum.setMin(1);minimum.setMax(100);minimum.setProgress(previous);
+  minimum.setContentDescription("Минимальный заряд аккумулятора, проценты");
+  minimum.setEnabled(battery.isChecked());panel.addView(minimum);
+  battery.setOnCheckedChangeListener((v,checked)->minimum.setEnabled(checked));
+  minimum.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   @Override public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){minimumLabel.setText("Заряд не ниже "+progress+"%");}
+   @Override public void onStartTrackingTouch(SeekBar bar){}
+   @Override public void onStopTrackingTouch(SeekBar bar){}
+  });
+  panel.addView(text("При нарушении любого включённого условия загрузки переходят в ожидание. Если задан минимальный заряд, правило действует и при подключённом питании. При достижении порога загрузки возобновляются, если остальные условия выполнены. Поиск видео не ограничивается. Возобновление происходит при работающей службе очереди; ручная пауза сохраняется.",13));
+  android.app.AlertDialog d=dialog().setTitle("Условия загрузки").setView(scroll).setNegativeButton("Отмена",null).setPositiveButton("Сохранить",null).create();
   d.show();d.getButton(-1).setOnClickListener(v->{
-   if(!QueueStore.prefs(this).edit().putBoolean(DownloadService.WIFI_ONLY,wifi.isChecked()).putBoolean(DownloadService.POWER_ONLY,power.isChecked()).commit()){
+   int threshold=AutomationPolicy.minBattery(minimum.getProgress());
+   if(!prefs.edit().putBoolean(DownloadService.WIFI_ONLY,wifi.isChecked()).putBoolean(DownloadService.POWER_ONLY,power.isChecked())
+       .putBoolean(DownloadService.BATTERY_MIN_ENABLED,battery.isChecked()).putInt(DownloadService.BATTERY_MIN,threshold).commit()){
     Toast.makeText(this,"Не удалось сохранить настройки",Toast.LENGTH_SHORT).show();return;
    }
-   QueueDiagnostics.log(this,"automation settings wifiOnly="+wifi.isChecked()+" powerOnly="+power.isChecked());
+   QueueDiagnostics.log(this,"automation settings wifiOnly="+wifi.isChecked()+" powerOnly="+power.isChecked()+" batteryMinimum="+battery.isChecked()+" threshold="+threshold);
    DownloadService.settingsChanged(this);QueueWidget.request(this);signature="";refreshManager();d.dismiss();
   });
  }
@@ -447,7 +463,7 @@ public class MainActivity extends Activity {
    if(i==0||i==4){row=new LinearLayout(this);panel.addView(row);}
    CheckBox day=new CheckBox(this);day.setText(names[i]);day.setChecked((mask&(1<<i))!=0);days[i]=day;row.addView(day,new LinearLayout.LayoutParams(0,-2,1));
   }
-  panel.addView(text("Если конец раньше начала, окно продолжается после полуночи. Действуют также ограничения Wi-Fi и питания. Вне окна загрузки ожидают; ручная пауза имеет приоритет.",13));
+  panel.addView(text("Если конец раньше начала, окно продолжается после полуночи. Действуют также ограничения Wi-Fi, питания и заряда аккумулятора. Вне окна загрузки ожидают; ручная пауза имеет приоритет.",13));
   if(android.os.Build.VERSION.SDK_INT>=31){
    Button permission=styled(ScheduleController.permitted(this)?"Точное расписание разрешено":"Разрешить точное расписание",R.drawable.nav_settings);panel.addView(permission);
    permission.setOnClickListener(v->{

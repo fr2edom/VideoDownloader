@@ -34,13 +34,24 @@ public class DownloadService extends Service {
  private ConnectivityManager connectivity;
  private boolean networkRegistered=false,foregroundReady=false;
  private boolean batteryRegistered=false,powered=false,wifiConfirmed=false;
+ private int batteryPercent=AutomationPolicy.UNKNOWN_BATTERY;
  private final BroadcastReceiver batteryReceiver=new BroadcastReceiver(){
   @Override public void onReceive(Context c,Intent intent){
-   boolean next=intent.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
-   if(next!=powered){powered=next;if(foregroundReady&&!stopping)pump();}
+   boolean beforePower=powered;int beforePercent=batteryPercent;
+   readBattery(intent);
+   android.content.SharedPreferences prefs=QueueStore.prefs(DownloadService.this);
+   boolean gateChanged=AutomationPolicy.batteryGateChanged(prefs.getBoolean(BATTERY_MIN_ENABLED,false),
+       prefs.getInt(BATTERY_MIN,AutomationPolicy.DEFAULT_MIN_BATTERY),beforePercent,batteryPercent);
+   if((beforePower!=powered||gateChanged)&&foregroundReady&&!stopping)pump();
   }
  };
- static final String WIFI_ONLY="automationWifiOnly",POWER_ONLY="automationPowerOnly";
+ static final String WIFI_ONLY="automationWifiOnly",POWER_ONLY="automationPowerOnly",
+     BATTERY_MIN_ENABLED="automationBatteryMinimumEnabled",BATTERY_MIN="automationBatteryMinimum";
+ private void readBattery(Intent battery){
+  powered=battery!=null&&battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
+  batteryPercent=battery==null?AutomationPolicy.UNKNOWN_BATTERY:AutomationPolicy.batteryPercent(
+      battery.getIntExtra(BatteryManager.EXTRA_LEVEL,-1),battery.getIntExtra(BatteryManager.EXTRA_SCALE,-1));
+ }
  private boolean wifiAvailable(){
   try{
    if(connectivity==null||!wifiConfirmed)return false;
@@ -56,7 +67,8 @@ public class DownloadService extends Service {
   if(!schedule.allowed)return SchedulePolicy.WAIT;
   android.content.SharedPreferences prefs=QueueStore.prefs(this);
   boolean wifiOnly=prefs.getBoolean(WIFI_ONLY,false),powerOnly=prefs.getBoolean(POWER_ONLY,false);
-  return AutomationPolicy.waiting(wifiOnly,powerOnly,!wifiOnly||wifiAvailable(),!powerOnly||powered);
+  return AutomationPolicy.waiting(wifiOnly,powerOnly,prefs.getBoolean(BATTERY_MIN_ENABLED,false),
+      prefs.getInt(BATTERY_MIN,AutomationPolicy.DEFAULT_MIN_BATTERY),!wifiOnly||wifiAvailable(),!powerOnly||powered,batteryPercent);
  }
  private volatile boolean networkReady=true;
  private Network lastNetwork;
@@ -258,8 +270,8 @@ public class DownloadService extends Service {
    try{
     IntentFilter filter=new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
     Intent battery=Build.VERSION.SDK_INT>=33?registerReceiver(batteryReceiver,filter,Context.RECEIVER_NOT_EXPORTED):registerReceiver(batteryReceiver,filter);
-    batteryRegistered=true;powered=battery!=null&&battery.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;
-   }catch(RuntimeException e){powered=false;logState(this,"battery monitor unavailable");}
+    batteryRegistered=true;readBattery(battery);
+   }catch(RuntimeException e){readBattery(null);logState(this,"battery monitor unavailable");}
   }
   pump();return START_NOT_STICKY;
  }
