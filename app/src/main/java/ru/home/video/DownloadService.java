@@ -104,7 +104,7 @@ public class DownloadService extends Service {
   volatile int rateKiB,percent=0;
   volatile boolean cancelled=false,publishing=false,finishing=false,unknown=true;
   volatile long lastActivity=SystemClock.elapsedRealtime();
-  volatile String phase="formats",detail="Подготовка загрузки",failure="",stopReason="",recoveryKind="",failureKind="unknown";
+  volatile String phase="formats",detail="Подготовка загрузки",failure="",stopReason="",recoveryKind="",failureKind="unknown",directRecord="";
   Worker(DownloadService service,QueueStore.Job j,File dir,int retries,long serial){
    owner=service;job=j;this.dir=dir;this.retries=retries;this.serial=serial;
    rateKiB=j.rateKiB;stats=MetricsStore.load(service,j.taskId);long wall=System.currentTimeMillis();stats.initializeTimeline(wall,false,false);stats.recoverTimeline(wall);stats.markPriorEngineSessions();stats.startTimeline(wall);stats.parameters(wall,globalRateKiB,rateKiB,QueuePriority.label(j.priority),service.connectionType());
@@ -453,6 +453,10 @@ public class DownloadService extends Service {
   public void beginStream(int index){w.stats.beginStream(index);w.beat("transfer");}
   public void directStart(long offset,long size){paired=false;w.stats.directStart(offset,size);checkpoint(true);}
   public void directBytes(long bytes){w.stats.directBytes(bytes);checkpoint(true);}
+  public void directDiagnostic(String value){
+   DirectHttpDiagnostics d=DirectHttpDiagnostics.parse(value);
+   if(d!=null&&SearchDiagnostics.directUrl(w.job.url)){w.directRecord=d.encode();logWorker(w,"direct-http download "+d.log());}
+  }
   public void streamFinished(int index,long bytes){w.stats.finished(index,bytes,SystemClock.elapsedRealtime());w.beat("transfer");checkpoint(true);}
   public void retry(){if(w.cancelled)return;w.stats.retry();w.stats.event(System.currentTimeMillis(),"Повторная попытка скачивания");w.beat("retry");checkpoint(true);}
   public void failureKind(String kind){if(w.cancelled)w.failureKind="cancelled";else if("source_deferred".equals(kind)||"source_removed".equals(kind)){w.failureKind="permanent";w.failure=SearchDiagnostics.message(kind);}else if("transient".equals(kind)||"permanent".equals(kind))w.failureKind=kind;}
@@ -676,7 +680,10 @@ public class DownloadService extends Service {
    if(!w.cancelled){
     errorLog=android.util.Log.getStackTraceString(e);
     if(!folderFailure&&RecoveryPolicy.networkPhase(w.phase)&&"transient".equals(w.failureKind))w.recoveryKind=networkReady?"transient":"network";
-    else{if(folderFailure)w.failure="Папка недоступна";else if(w.failure.isEmpty())w.failure="permanent".equals(w.failureKind)?"Загрузка недоступна или отклонена сервером":"Ошибка загрузки; повторите задание";finishMessage(w.failure);}
+    else{if(folderFailure)w.failure="Папка недоступна";else if(w.failure.isEmpty()){
+     DirectHttpDiagnostics direct=DirectHttpDiagnostics.parse(w.directRecord);
+     w.failure=direct!=null&&direct.failed()?direct.summary():"permanent".equals(w.failureKind)?"Загрузка недоступна или отклонена сервером":"Ошибка загрузки; повторите задание";
+    }finishMessage(w.failure);}
    }
    logWorker(w,(w.cancelled?"worker cancelled ":"worker exception ")+e.getClass().getSimpleName());
   }finally{

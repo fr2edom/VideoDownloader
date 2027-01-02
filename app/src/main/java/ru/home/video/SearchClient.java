@@ -17,8 +17,10 @@ final class SearchClient {
  private static final Semaphore SERIAL=new Semaphore(1);
  private static final AtomicInteger NEXT=new AtomicInteger(1);
  static final class Failure extends IOException {
-  final String reason;
-  Failure(String reason){super(SearchDiagnostics.kind(reason));this.reason=SearchDiagnostics.kind(reason);}
+  final String reason,directRecord;
+  Failure(String reason){this(reason,"");}
+  Failure(String reason,String record){super(SearchDiagnostics.kind(reason));this.reason=SearchDiagnostics.kind(reason);directRecord=DirectHttpDiagnostics.safeRecord(record);}
+  static String direct(Exception e){return e instanceof Failure?((Failure)e).directRecord:"";}
  }
  private static volatile String lastYouTubeAccess="Доступ: ещё не проверялся в этом запуске";
  static String lastYouTubeAccess(){return lastYouTubeAccess;}
@@ -46,11 +48,11 @@ final class SearchClient {
    while(true){
     if(cancelled.getAsBoolean())throw new Failure("cancelled");
     long left=SearchGate.workRemaining(deadline,SystemClock.elapsedRealtime());
-    if(left<=0)throw new Failure("timeout");
+    if(left<=0)throw new Failure("timeout",request.directRecord);
     if(request.done.await(Math.min(100,left),TimeUnit.MILLISECONDS)){
      if(cancelled.getAsBoolean())throw new Failure("cancelled");
-     if(request.result!=null){JSONObject obj=new JSONObject(request.result);outcome="metadata_found";return obj;}
-     throw new Failure(request.reason);
+     if(request.result!=null){JSONObject obj=new JSONObject(request.result);if(!request.directRecord.isEmpty())obj.put("directHttp",request.directRecord);outcome="metadata_found";return obj;}
+     throw new Failure(request.reason,request.directRecord);
     }
    }
   }catch(Failure e){outcome=e.reason;throw e;}
@@ -76,7 +78,7 @@ final class SearchClient {
   final BooleanSupplier cancelled;final IntConsumer attempt;final boolean diagnose;
   final CountDownLatch done=new CountDownLatch(1),cleaned=new CountDownLatch(1);
   volatile boolean closed;boolean bound,finished;Messenger remote;
-  volatile String result,reason="worker_exit",runtime="unknown";volatile int attempts;int servicePid;
+  volatile String result,reason="worker_exit",runtime="unknown",directRecord="";volatile int attempts;int servicePid;
   final Messenger reply=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
   Request(Context c,String u,int p,BooleanSupplier stop,IntConsumer a,boolean diagnostic){context=c;url=u;probe=p;cancelled=stop;attempt=a;diagnose=diagnostic;}
   void bind(){
@@ -105,6 +107,10 @@ final class SearchClient {
    if(closed||cancelled.getAsBoolean())return true;
    if(msg.what==SearchService.ATTEMPT){try{int n=Integer.parseInt(value);attempts=n;attempt.accept(n);}catch(RuntimeException ignored){}}
    else if(msg.what==SearchService.RUNTIME_CHECK){runtime=SearchDiagnostics.runtimeCheck(value);QueueDiagnostics.log(context,"youtube runtime check="+runtime+" standalone="+diagnose);}
+   else if(msg.what==SearchService.DIRECT_HTTP&&SearchDiagnostics.directUrl(url)){
+    DirectHttpDiagnostics d=DirectHttpDiagnostics.parse(value);
+    if(d!=null){directRecord=d.encode();QueueDiagnostics.log(context,"direct-http search request="+id+" "+d.log());}
+   }
    else if(msg.what==SearchService.OK)complete(value,"extractor_error");
    else if(msg.what==SearchService.ERROR)complete(null,msg.getData().getString("reason","unknown"));
    return true;

@@ -24,7 +24,7 @@ from source_policy import direct_link
 from rate_pacing import LiveRate
 
 ENGINE_ID = "http-direct"
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 MAX_REDIRECTS = 3
 MAX_SIZE = 1 << 40
 CHUNK = 64 * 1024
@@ -33,21 +33,104 @@ STRONG_ETAG = re.compile(r'"[\x21\x23-\x7e]{1,256}"')
 
 
 class DirectError(RuntimeError):
-    def __init__(self, reason):
+    def __init__(self, reason, detail="unexpected_error"):
         super().__init__("Direct HTTPS: "+reason)
         self.reason = reason
+        self.detail = detail
 
+
+# Fixed-alphabet diagnostic protocol. Do not copy raw HTTP values, filenames,
+# user URLs, resolved addresses, validators or exception messages to Android.
+_MIMES = ("video/mp4","application/mp4","application/octet-stream","text/html",
+          "application/json","text/plain","video/webm","application/x-mpegurl",
+          "application/vnd.apple.mpegurl","application/dash+xml")
+
+def _field(response, name, classify):
+    values = response.headers.get_all(name) or []
+    if not values: return "missing"
+    if len(values)!=1: return "duplicate"
+    return classify(values[0].strip())
+
+def _enum(value, allowed):
+    value=value.lower()
+    return value if value in allowed else "other"
+
+def _diag_length(value):
+    if not value.isascii() or not value.isdecimal() or len(value)>13: return "invalid"
+    n=int(value)
+    return str(n) if 0<=n<=MAX_SIZE else "invalid"
+
+def _diag_range(value):
+    match=re.fullmatch(r"bytes ([0-9]{1,13})-([0-9]{1,13})/([0-9]{1,13})",value)
+    if not match: return "invalid"
+    start,end,total=map(int,match.groups())
+    return f"bytes:{start}-{end}/{total}" if 0<=start<=end<total<=MAX_SIZE else "invalid"
+
+class _Trace:
+    def __init__(self, callback):
+        self.callback=callback
+        self.stage=self.method=self.range_mode="none"
+        self.status=0
+        self.redirects=0
+        self.fields=["missing"]*8
+
+    def _emit(self, event, detail):
+        if self.callback is None: return
+        try:
+            self.callback.directDiagnostic("|".join(("1",event,self.stage,self.method,
+                str(self.status),str(self.redirects),self.range_mode,*self.fields,detail)))
+        except Exception:
+            # Telemetry must not change media discovery, cancellation or recovery.
+            pass
+
+    def request(self, stage, method, headers):
+        self.stage,self.method=stage,method
+        self.range_mode="resume" if "If-Range" in (headers or {}) else "probe" if "Range" in (headers or {}) else "none"
+        self.status=0
+        self.fields=["missing"]*8
+        self._emit("request","none")
+
+    def response(self, response):
+        self.status=response.status if isinstance(response.status,int) and 100<=response.status<=599 else 0
+        try:
+            self.fields=[
+            _field(response,"Content-Type",lambda v:_enum(v.split(";")[0].strip(),_MIMES)),
+            _field(response,"Content-Length",_diag_length),
+            _field(response,"Content-Disposition",lambda v:"present"),
+            _field(response,"Accept-Ranges",lambda v:_enum(v,("bytes","none"))),
+            _field(response,"Content-Range",_diag_range),
+            _field(response,"ETag",lambda v:"strong" if STRONG_ETAG.fullmatch(v) else "weak" if v.startswith("W/") else "other"),
+            _field(response,"Content-Encoding",lambda v:_enum(v,("identity","gzip","br","deflate"))),
+            _field(response,"Transfer-Encoding",lambda v:_enum(v,("chunked","identity")))]
+        except Exception:
+            self.fields=["missing"]*8
+        self._emit("response","none")
+
+    def finish(self, detail):
+        self._emit("end",detail)
+
+def _detail(error):
+    if isinstance(error,DirectError): return error.detail
+    if isinstance(error,ssl.SSLCertVerificationError): return "tls_certificate"
+    if isinstance(error,ssl.SSLError): return "tls_error"
+    if isinstance(error,socket.gaierror): return "dns_error"
+    if isinstance(error,TimeoutError): return "timeout"
+    if isinstance(error,http.client.IncompleteRead): return "body_incomplete"
+    if _reason(error)=="cancelled": return "cancelled"
+    if isinstance(error,PermissionError): return "permission"
+    if isinstance(error,OSError): return "io_error"
+    return "unexpected_error"
 
 def normalize(url):
     if not direct_link(url):
-        raise DirectError("invalid")
+        raise DirectError("invalid","invalid_url")
     # Keep path and query verbatim: same staging identity and signed URL.
     return url
 
 
 def _cancel(callback):
     if callback is not None and callback.cancelled():
-        raise DirectError("cancelled")
+        raise DirectError("cancelled","cancelled")
 
 
 def _public(addr):
@@ -63,7 +146,7 @@ def _addresses(host):
     addresses = list(dict.fromkeys(row[4][0] for row in
                                    socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)))
     if not addresses or any(not _public(addr) for addr in addresses):
-        raise DirectError("invalid")
+        raise DirectError("invalid","private_dns")
     return addresses
 
 
@@ -99,47 +182,55 @@ def _request_once(url, method, headers=None):
 
 
 @contextmanager
-def _open(url, method, headers=None, allow_redirect=True):
+def _open(url, method, headers=None, allow_redirect=True, trace=None, stage="head"):
     current = normalize(url)
     seen = {current}
     for hop in range(MAX_REDIRECTS+1):
+        if trace: trace.request(stage,method,headers)
         with _request_once(current,method,headers) as response:
+            if trace: trace.response(response)
             if response.status not in (301,302,303,307,308):
                 response.resolved_url = current
                 yield response
                 return
             location = _header(response,"Location")
-            if not allow_redirect or not location or hop == MAX_REDIRECTS:
-                raise DirectError("permanent")
-            target = normalize(urljoin(current,location))
+            if not allow_redirect: raise DirectError("permanent","redirect_disabled")
+            if not location: raise DirectError("permanent","redirect_location_missing")
+            if hop == MAX_REDIRECTS: raise DirectError("permanent","redirect_limit")
+            try:
+                target = normalize(urljoin(current,location))
+            except (DirectError,ValueError):
+                raise DirectError("invalid","redirect_target_rejected") from None
             if target in seen:
-                raise DirectError("permanent")
+                raise DirectError("permanent","redirect_loop")
             seen.add(target)
             current = target
+            if trace: trace.redirects+=1
 
 
 def _status(response, allowed):
     if response.status not in allowed:
         if response.status in (408,429,500,502,503,504):
-            raise DirectError("transient")
+            raise DirectError("transient","http_status")
         # Unexpected redirects and access failures are not retried internally.
-        raise DirectError("permanent")
+        raise DirectError("permanent","http_status")
 
 
 def _header(response, name):
     values = response.headers.get_all(name) or []
     if len(values)>1:
-        raise DirectError("permanent")
+        raise DirectError("permanent","duplicate_header")
     return values[0].strip() if values else ""
 
 
 def _length(response):
     value = _header(response,"Content-Length")
+    if not value: raise DirectError("incompatible_formats","length_missing")
     if not value.isascii() or not value.isdecimal() or len(value)>13:
-        raise DirectError("incompatible_formats")
+        raise DirectError("incompatible_formats","length_invalid")
     n = int(value)
     if not 12<=n<=MAX_SIZE:
-        raise DirectError("incompatible_formats")
+        raise DirectError("incompatible_formats","length_invalid")
     return n
 
 
@@ -165,30 +256,34 @@ def _representation(response,url,filename_hint=""):
     filename = _filename(response)
     mime = _header(response,"Content-Type").split(";")[0].strip().lower()
     declared_mp4 = any(x.lower().endswith(".mp4") for x in (filename,filename_hint,urlsplit(url).path))
-    if ((mime not in ("video/mp4","application/mp4") and
-         not (mime=="application/octet-stream" and declared_mp4))
-            or _header(response,"Content-Encoding").lower() not in ("","identity")
-            or _header(response,"Transfer-Encoding")):
-        raise DirectError("incompatible_formats")
+    if not mime: raise DirectError("incompatible_formats","mime_missing")
+    if mime=="application/octet-stream" and not declared_mp4:
+        raise DirectError("incompatible_formats","binary_without_mp4")
+    if mime not in ("video/mp4","application/mp4","application/octet-stream"):
+        raise DirectError("incompatible_formats","mime_incompatible")
+    if _header(response,"Content-Encoding").lower() not in ("","identity"):
+        raise DirectError("incompatible_formats","content_encoding")
+    if _header(response,"Transfer-Encoding"):
+        raise DirectError("incompatible_formats","transfer_encoding")
     tag = _header(response,"ETag")
     return _length(response), tag if STRONG_ETAG.fullmatch(tag) else "", filename
 
 
-def _head(url, callback):
+def _head(url, callback, trace):
     _cancel(callback)
-    with _open(url,"HEAD") as response:
+    with _open(url,"HEAD",trace=trace,stage="head") as response:
         target = getattr(response,"resolved_url",url)
         if response.status not in (405,501):
             _status(response,(200,))
             size,tag,filename = _representation(response,target)
             if _header(response,"Content-Range"):
-                raise DirectError("permanent")
+                raise DirectError("permanent","unexpected_range")
             _cancel(callback)
             return size,tag,filename,target
     _cancel(callback)
     # Some file servers disallow HEAD. Inspect headers of a bounded-range GET,
     # never read a response body during discovery, even if Range is ignored.
-    with _open(target,"GET",{"Range":"bytes=0-11"}) as response:
+    with _open(target,"GET",{"Range":"bytes=0-11"},trace=trace,stage="probe") as response:
         target = getattr(response,"resolved_url",target)
         _status(response,(200,206))
         size,tag,filename = _representation(response,target)
@@ -196,10 +291,10 @@ def _head(url, callback):
         if response.status==206:
             match = re.fullmatch(r"bytes 0-11/([0-9]{1,13})",content_range)
             if size!=12 or not match or not 12<=int(match[1])<=MAX_SIZE:
-                raise DirectError("permanent")
+                raise DirectError("permanent","range_mismatch")
             size = int(match[1])
         elif content_range:
-            raise DirectError("permanent")
+            raise DirectError("permanent","unexpected_range")
     _cancel(callback)
     return size,tag,filename,target
 
@@ -223,17 +318,21 @@ def _reason(error):
 
 
 def inspect(url, callback=None, size_probe_limit=6):
+    trace=_Trace(callback)
     try:
         if callback is not None: callback.attempt(1)
-        size,_,filename,target = _head(url,callback)
-        return json.dumps({"videoId":"http-direct:"+_digest(url),"title":_safe_title(target,filename),
+        size,_,filename,target = _head(url,callback,trace)
+        result=json.dumps({"videoId":"http-direct:"+_digest(url),"title":_safe_title(target,filename),
             "duration":0,"thumbnail":"","subtitles":[],
             "formats":[{"id":_format(),"label":"Исходное качество · MP4 · "+str(size)+" Б",
                         "size":size,"sizeKind":"exact","extension":"mp4","kind":"direct","native":True}]},
             ensure_ascii=False)
+        trace.finish("success")
+        return result
     except Exception as error:
+        trace.finish(_detail(error))
         if callback is not None: callback.searchFailure(_reason(error))
-        raise DirectError(_reason(error)) from None
+        raise DirectError(_reason(error),_detail(error)) from None
 
 
 def _signature(data):
@@ -242,7 +341,7 @@ def _signature(data):
 
 def _safe_file(path):
     if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise DirectError("permanent")
+        raise DirectError("permanent","unsafe_staging")
 
 
 def _load_meta(path):
@@ -274,13 +373,13 @@ def _progress(callback, count, size, speed):
     callback.report(min(99,100*count//size),float(speed),eta,count,size,"Видео")
 
 
-def _transfer(url,fmt,directory,callback,rate_limit,retry_limit,live_rate,subtitle):
+def _transfer(url,fmt,directory,callback,rate_limit,retry_limit,live_rate,subtitle,trace):
     if json.loads(fmt)!=json.loads(_format()) or subtitle:
-        raise DirectError("incompatible_formats")
+        raise DirectError("incompatible_formats","format_selection")
     callback.attempt(1)
-    size,tag,filename,target=_head(url,callback)
+    size,tag,filename,target=_head(url,callback,trace)
     root=Path(directory)
-    if not root.is_dir() or root.is_symlink(): raise DirectError("permanent")
+    if not root.is_dir() or root.is_symlink(): raise DirectError("permanent","unsafe_staging")
     part,final,meta=(root/name for name in ("direct.mp4.part","direct.mp4","direct-meta.json"))
     for path in (part,final,meta): _safe_file(path)
     expected={"size":size,"tag":_digest(tag) if tag else "", "url":_digest(url)}
@@ -299,24 +398,24 @@ def _transfer(url,fmt,directory,callback,rate_limit,retry_limit,live_rate,subtit
     headers={"Range":"bytes="+str(offset)+"-","If-Range":tag} if offset else {}
     # Do not destroy old data until the new response is fully validated.
     _cancel(callback)
-    with _open(target,"GET",headers,allow_redirect=False) as response:
+    with _open(target,"GET",headers,allow_redirect=False,trace=trace,stage="transfer") as response:
         _status(response,(200,206) if offset else (200,))
         length,returned_tag,_=_representation(response,target,filename)
         if response.status==206:
             if returned_tag!=tag or length!=size-offset or _header(response,"Content-Range")!=f"bytes {offset}-{size-1}/{size}":
-                raise DirectError("permanent")
+                raise DirectError("permanent","range_mismatch")
         else:
             if length!=size or (tag and returned_tag!=tag) or _header(response,"Content-Range"):
-                raise DirectError("permanent")
+                raise DirectError("permanent","representation_changed")
             if offset: callback.directStart(offset,size)
             offset=0
         if shutil.disk_usage(root).free < size-offset+RESERVE:
-            raise DirectError("permanent")
+            raise DirectError("permanent","insufficient_space")
         _cancel(callback)
         first=b""
         if offset==0:
             first=response.read(12)
-            if not _signature(first): raise DirectError("incompatible_formats")
+            if not _signature(first): raise DirectError("incompatible_formats","mp4_signature")
             _cancel(callback)
         # Truncation must precede publication of new validators, preventing
         # crash recovery from labelling old bytes with a new ETag.
@@ -338,7 +437,7 @@ def _transfer(url,fmt,directory,callback,rate_limit,retry_limit,live_rate,subtit
                     _cancel(callback)
                     before=time.monotonic()
                     block=response.read(min(CHUNK,size-count))
-                    if not block: raise DirectError("transient")
+                    if not block: raise DirectError("transient","body_incomplete")
                     out.write(block);count+=len(block)
                     if limiter: limiter.pace(len(block),time.monotonic()-before)
                     elif rate:
@@ -361,9 +460,13 @@ def _transfer(url,fmt,directory,callback,rate_limit,retry_limit,live_rate,subtit
 
 
 def download(url,fmt,directory,callback,rate_limit=0,retry_limit=10,live_rate=False,subtitle=""):
+    trace=_Trace(callback)
     try:
-        return _transfer(normalize(url),fmt,directory,callback,rate_limit,retry_limit,live_rate,subtitle)
+        result=_transfer(normalize(url),fmt,directory,callback,rate_limit,retry_limit,live_rate,subtitle,trace)
+        trace.finish("success")
+        return result
     except Exception as error:
         reason=_reason(error)
+        trace.finish(_detail(error))
         callback.failureKind("transient" if reason in ("dns","timeout","transient") else "permanent")
-        raise DirectError(reason) from None
+        raise DirectError(reason,_detail(error)) from None

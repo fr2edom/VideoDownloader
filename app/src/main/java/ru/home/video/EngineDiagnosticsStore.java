@@ -19,7 +19,7 @@ final class EngineDiagnosticsStore {
    JSONArray items=new JSONArray(raw);
    for(int i=0;i<Math.min(items.length(),13);i++){
     JSONObject v=items.optJSONObject(i);if(v==null)continue;
-    EngineProbeResult item=EngineProbeResult.create(v.optString("source"),v.optString("reason"),v.optInt("formats"),v.optString("version"),v.optLong("time"),v.optLong("elapsed"));
+    EngineProbeResult item=EngineProbeResult.create(v.optString("source"),v.optString("reason"),v.optInt("formats"),v.optString("version"),v.optLong("time"),v.optLong("elapsed"),v.optString("direct"));
     if(item!=null)result.put(item.label,item);
    }
   }catch(Exception ignored){}
@@ -29,7 +29,7 @@ final class EngineDiagnosticsStore {
   try{
    JSONArray items=new JSONArray();
    for(EngineProbeResult v:results.values()){
-    items.put(new JSONObject().put("source",v.label).put("reason",v.reason).put("formats",v.formats).put("version",v.version).put("time",v.time).put("elapsed",v.elapsed));
+    items.put(new JSONObject().put("source",v.label).put("reason",v.reason).put("formats",v.formats).put("version",v.version).put("time",v.time).put("elapsed",v.elapsed).put("direct",v.direct));
    }
    prefs(c).edit().putString(KEY,items.toString()).apply();
   }catch(Exception e){android.util.Log.w("EngineDiagnostics","Unable to save diagnostics");}

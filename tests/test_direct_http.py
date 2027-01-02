@@ -54,9 +54,12 @@ class HttpTest(unittest.TestCase):
         self.requests=[]
         self.responses=[]
         @contextmanager
-        def fake(url,method,headers=None,allow_redirect=True):
+        def fake(url,method,headers=None,allow_redirect=True,trace=None,stage="head"):
             self.requests.append((url,method,headers or {}))
-            yield self.responses.pop(0)
+            if trace: trace.request(stage,method,headers)
+            response=self.responses.pop(0)
+            if trace: trace.response(response)
+            yield response
         self.start=patch.object(http,"_open",fake)
         self.start.start()
         self.addCleanup(self.start.stop)
@@ -69,6 +72,60 @@ class HttpTest(unittest.TestCase):
         p.write_bytes(payload[:count])
         (self.root/"direct-meta.json").write_text(json.dumps({"size":len(payload),"tag":http._digest(tag) if tag else "","url":http._digest(URL)}))
         return p
+
+    def events(self):
+        return [call.args[0].split("|") for call in self.cb.directDiagnostic.call_args_list]
+
+    def test_http_status_detail_and_privacy(self):
+        for status in (401,403,404,429,503):
+            self.cb.directDiagnostic.reset_mock()
+            response=Response(status,size=100,tag='"SECRET_ETAG"')
+            response.headers["Content-Disposition"]='attachment; filename="SECRET_TITLE.mp4"'
+            response.headers["Location"]="https://secret.example.org/path?token=SECRET_REDIRECT"
+            self.responses=[response]
+            with self.assertRaises(http.DirectError):dispatch.inspect(URL,self.cb)
+            events=self.events()
+            self.assertEqual([x[1] for x in events],["request","response","end"])
+            self.assertEqual(events[-1][2:7],["head","HEAD",str(status),"0","none"])
+            self.assertEqual(events[-1][15],"http_status")
+            self.assertEqual(events[-1][9],"present")
+            self.assertEqual(events[-1][12],"strong")
+            self.assertNotIn("SECRET",str(events))
+            self.assertNotIn("TEST_ONLY_123",str(events))
+            self.assertNotIn("https://",str(events))
+
+    def test_duplicate_and_invalid_headers_are_bounded(self):
+        response=Response(200,size=12,content_type="SECRET_TOKEN")
+        response.headers["Content-Type"]="video/mp4"
+        response.headers["Accept-Ranges"]="SECRET_RANGES"
+        self.responses=[response]
+        with self.assertRaises(http.DirectError):dispatch.inspect(URL,self.cb)
+        event=self.events()[-1]
+        self.assertEqual(event[7],"duplicate")
+        self.assertEqual(event[10],"other")
+        self.assertEqual(event[15],"duplicate_header")
+        self.assertNotIn("SECRET",str(event))
+
+    def test_metadata_fallback_records_stage_and_range_total(self):
+        self.responses=[Response(405),Response(206,size=12,range_header=f"bytes 0-11/{len(PAYLOAD)}")]
+        dispatch.inspect(URL,self.cb)
+        events=self.events()
+        self.assertEqual(events[1][2:5],["head","HEAD","405"])
+        self.assertEqual(events[-1][2:7],["probe","GET","206","0","probe"])
+        self.assertEqual(events[-1][11],f"bytes:0-11/{len(PAYLOAD)}")
+        self.assertEqual(events[-1][15],"success")
+
+    def test_incompatible_type_detail(self):
+        self.responses=[Response(200,size=100,content_type="text/html; token=SECRET")]
+        with self.assertRaises(http.DirectError):dispatch.inspect(URL,self.cb)
+        self.assertEqual(self.events()[-1][7],"text/html")
+        self.assertEqual(self.events()[-1][15],"mime_incompatible")
+        self.assertNotIn("SECRET",str(self.events()))
+
+    def test_reporting_failure_does_not_change_download(self):
+        self.cb.directDiagnostic.side_effect=RuntimeError("IPC unavailable")
+        self.responses=[head(),Response(200,PAYLOAD)]
+        self.assertEqual(self.transfer().read_bytes(),PAYLOAD)
 
     def test_metadata_only(self):
         response=head()
@@ -125,7 +182,7 @@ class HttpTest(unittest.TestCase):
         self.responses=[head(),Response(200,PAYLOAD)]
         file=self.transfer()
         self.assertEqual(file.read_bytes(),PAYLOAD)
-        self.cb.engineSelected.assert_called_once_with("http-direct","1.0.1")
+        self.cb.engineSelected.assert_called_once_with("http-direct","1.0.2")
         self.cb.streamFinished.assert_called_once_with(0,len(PAYLOAD))
         self.cb.directStart.assert_called_once_with(0,len(PAYLOAD))
         self.cb.directBytes.assert_called_once_with(len(PAYLOAD))
@@ -252,6 +309,31 @@ class RedirectTest(unittest.TestCase):
         response=Response(302)
         response.headers["Location"]=location
         return response
+
+    def test_redirect_trace_and_rejected_destination(self):
+        cb=Mock();cb.cancelled.return_value=False
+        self.responses=[self.redirect("/download/123"),self.redirect("https://127.0.0.1/SECRET.mp4")]
+        with self.assertRaises(http.DirectError):http.inspect(URL,cb)
+        events=[c.args[0].split("|") for c in cb.directDiagnostic.call_args_list]
+        self.assertEqual(events[-1][4:6],["302","1"])
+        self.assertEqual(events[-1][15],"redirect_target_rejected")
+        self.assertNotIn("SECRET",str(events))
+        self.assertNotIn("127.0.0.1",str(events))
+        self.assertEqual(len(self.requests),2)
+
+    def test_transport_error_detail(self):
+        cb=Mock();cb.cancelled.return_value=False
+        for error,detail in ((socket.gaierror("SECRET_DNS"),"dns_error"),
+                             (ssl.SSLCertVerificationError("SECRET_TLS"),"tls_certificate"),
+                             (TimeoutError("SECRET_TIMEOUT"),"timeout")):
+            cb.directDiagnostic.reset_mock()
+            with patch.object(http,"_request_once",side_effect=error):
+                with self.assertRaises(http.DirectError):http.inspect(URL,cb)
+            events=[c.args[0].split("|") for c in cb.directDiagnostic.call_args_list]
+            self.assertEqual([x[1] for x in events],["request","end"])
+            self.assertEqual(events[-1][4],"0")
+            self.assertEqual(events[-1][15],detail)
+            self.assertNotIn("SECRET",str(events))
 
     def test_relative_and_cross_host_redirects(self):
         self.responses=[self.redirect("/download/123"),self.redirect("https://cdn.example.org/file.mp4"),head()]

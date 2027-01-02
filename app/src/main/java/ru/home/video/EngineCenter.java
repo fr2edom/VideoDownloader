@@ -153,7 +153,8 @@ final class EngineCenter {
  private static String duration(long ms){return String.format(Locale.getDefault(),"%.2f с",ms/1000.0);}
  private String resultText(EngineProbeResult r){
   return EngineCheckPolicy.probeStatus(r.reason,r.formats)+"\nДвижок: "+("Прямой HTTPS (MP4)".equals(r.label)?"http-direct":"yt-dlp")+" "+version(r.version)
-    +"\nВремя результата: "+date(r.time)+"\nДлительность проверки: "+duration(r.elapsed);
+    +"\nВремя результата: "+date(r.time)+"\nДлительность проверки: "+duration(r.elapsed)
+    +(r.direct.isEmpty()?"":"\n\nHTTP-диагностика:\n"+DirectHttpDiagnostics.describe(r.direct));
  }
  private String sourceReport(){
   if(results.isEmpty())return "Доступность источников: не проверено.";
@@ -181,7 +182,10 @@ final class EngineCenter {
   }
  }
  private void recordProbe(String label,String reason,int count,String engineVersion,long started){
-  EngineProbeResult item=EngineProbeResult.create(label,reason,count,engineVersion,System.currentTimeMillis(),SystemClock.elapsedRealtime()-started);
+  recordProbe(label,reason,count,engineVersion,started,"");
+ }
+ private void recordProbe(String label,String reason,int count,String engineVersion,long started,String direct){
+  EngineProbeResult item=EngineProbeResult.create(label,reason,count,engineVersion,System.currentTimeMillis(),SystemClock.elapsedRealtime()-started,direct);
   if(item!=null){results.put(label,item);EngineDiagnosticsStore.save(a,results);}
   probeState.setText("");renderResults();controls();
  }
@@ -213,9 +217,9 @@ final class EngineCenter {
    Toast.makeText(a,"Сначала обновите локальные сведения о движке",Toast.LENGTH_LONG).show();return;
   }
   cancelled=false;probing=true;
-  boolean started=a.startEngineProbe(url,()->cancelled||closed,(reason,count)->{
+  boolean started=a.startEngineProbe(url,()->cancelled||closed,(reason,count,direct)->{
    probing=false;
-   if(visible())recordProbe(label,reason,count,engineVersion,startedAt);
+   if(visible())recordProbe(label,reason,count,engineVersion,startedAt,direct);
   });
   if(!started){probing=false;Toast.makeText(a,"Дождитесь завершения текущего поиска",Toast.LENGTH_SHORT).show();controls();return;}
   ((android.view.inputmethod.InputMethodManager)a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(link.getWindowToken(),0);

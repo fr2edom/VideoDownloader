@@ -7,7 +7,7 @@ import com.chaquo.python.Python;
 
 /** Private, separate process. No queue or media writes. One inspection at a time. */
 public final class SearchService extends Service {
- static final int START=1, STOP=2, ATTEMPT=3, OK=4, ERROR=5, STARTED=6, RUNTIME_CHECK=7;
+ static final int START=1, STOP=2, ATTEMPT=3, OK=4, ERROR=5, STARTED=6, RUNTIME_CHECK=7, DIRECT_HTTP=8;
  private final Handler main=new Handler(Looper.getMainLooper());
  private final Messenger endpoint=new Messenger(new Handler(Looper.getMainLooper(),this::receive));
  private int active=0;
@@ -23,6 +23,10 @@ public final class SearchService extends Service {
   public void retry(){}
   public void attempt(int n){send(reply,ATTEMPT,id,Integer.toString(n),null);}
   public void searchFailure(String value){reason=SearchDiagnostics.kind(value);}
+  public void directDiagnostic(String value){
+   String safe=DirectHttpDiagnostics.safeRecord(value);
+   if(!cancelled&&!safe.isEmpty())send(reply,DIRECT_HTTP,id,safe,null);
+  }
  }
  private static void send(Messenger reply,int what,int id,String value,String reason){
   if(reply==null)return;

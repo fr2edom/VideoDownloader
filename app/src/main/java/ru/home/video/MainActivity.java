@@ -47,13 +47,14 @@ public class MainActivity extends Activity {
   if(searchCancelled(generation))throw new SearchClient.Failure("cancelled");
  }
  /** The engine center shares the existing search gate; it never creates jobs. */
- boolean startEngineProbe(String link,java.util.function.BooleanSupplier stopped,java.util.function.BiConsumer<String,Integer> completed){
+ interface EngineProbeCompleted {void accept(String reason,int count,String directRecord);}
+ boolean startEngineProbe(String link,java.util.function.BooleanSupplier stopped,EngineProbeCompleted completed){
   if(busy||isFinishing()||isDestroyed())return false;
   setBusy(true);final int generation=beginSearch(false,1);
   final long deadline=SearchGate.deadline(android.os.SystemClock.elapsedRealtime(),link);
   java.util.function.BooleanSupplier cancelled=()->stopped.getAsBoolean()||searchCancelled(generation);
   new Thread(()->{
-   String reason="extractor_error";int count=0;
+   String reason="extractor_error",directRecord="";int count=0;
    try{
     long until=Math.min(deadline,android.os.SystemClock.elapsedRealtime()+SearchGate.DRAIN_MS);
     while(DownloadService.active){
@@ -64,14 +65,15 @@ public class MainActivity extends Activity {
     if(cancelled.getAsBoolean())throw new SearchClient.Failure("cancelled");
     JSONObject info=SearchClient.inspect(this,link,0,deadline,cancelled,n->{});
     count=info.getJSONArray("formats").length();
+    directRecord=DirectHttpDiagnostics.safeRecord(info.optString("directHttp"));
     reason=count>0?"success":"no_formats";
-   }catch(Exception e){reason=searchReason(e);}
+   }catch(Exception e){reason=searchReason(e);directRecord=SearchClient.Failure.direct(e);}
    final String outcome=cancelled.getAsBoolean()?"cancelled":reason;
-   final int formats=count;
+   final int formats=count;final String diagnostic=directRecord;
    runOnUiThread(()->{
     if(!searchGate.owns(generation))return;
     try{setBusy(false);}finally{finishSearch(generation,outcome);}
-    if(!isFinishing()&&!isDestroyed())completed.accept(stopped.getAsBoolean()?"cancelled":outcome,formats);
+    if(!isFinishing()&&!isDestroyed())completed.accept(stopped.getAsBoolean()?"cancelled":outcome,formats,"cancelled".equals(outcome)?"":diagnostic);
    });
   },"VidLode-engine-probe").start();
   return true;
@@ -164,13 +166,16 @@ public class MainActivity extends Activity {
   Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("text/plain");i.putExtra(Intent.EXTRA_TITLE,"queue_diagnostics.txt");
   try{startActivityForResult(i,44);}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"Нет приложения для сохранения журнала",Toast.LENGTH_LONG).show();}
  }
- private void searchError(String reason,boolean retry){
+ private void searchError(String reason,boolean retry){searchError(reason,retry,"");}
+ private void searchError(String reason,boolean retry,String directRecord){
   String link=url.getText().toString();String target=SearchDiagnostics.youtubeVideoUrl(link);
   emptyResult();result.removeAllViews();result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
   LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(14),dp(14),dp(14),dp(14));card.setBackground(rounded(0xff262626));
   LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,-2);cp.topMargin=dp(12);result.addView(card,cp);
   TextView title=text("source_deferred".equals(reason)?"YouTube приостановлен":"source_removed".equals(reason)?"Источник исключён":SearchDiagnostics.accessRestricted(reason)?"Доступ ограничен":"Не удалось найти видео",18);title.setTypeface(null,android.graphics.Typeface.BOLD);title.setTextColor(0xffe17878);card.addView(title);
   TextView explanation=text(SearchDiagnostics.messageFor(reason,link),15);explanation.setPadding(0,dp(8),0,dp(12));card.addView(explanation);
+  String diagnostic=DirectHttpDiagnostics.describe(directRecord);
+  if(!diagnostic.isEmpty()){TextView http=text(diagnostic,13);http.setTextIsSelectable(true);card.addView(http);}
   if(!target.isEmpty()){
    if(SearchDiagnostics.accessRestricted(reason)){
     TextView note=text("Вход в браузере не передаёт авторизацию в VidLode.",13);note.setTextColor(0xffbdbdbd);note.setPadding(0,0,0,dp(8));card.addView(note);
@@ -205,10 +210,10 @@ public class MainActivity extends Activity {
 
  runOnUiThread(()->{if(!searchGate.owns(generation))return;try{if(isDestroyed()||isFinishing()||searchCancelled(generation))return;setBusy(false);result.removeAllViews();result.setGravity(android.view.Gravity.CENTER_HORIZONTAL);ids.addAll(keys);sizes.addAll(estimates);sizeKinds.addAll(kinds);inspected=u;videoTitle=obj.optString("title","Видео");inspectedVideoId=obj.optString("videoId");status.setText("Медиа найдено");status.setTextColor(0xff80b82d);result.addView(status);ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.FIT_CENTER);cover.setVisibility(View.GONE);result.addView(cover,new LinearLayout.LayoutParams(-1,dp(150)));String thumbnail=obj.optString("thumbnail","");if(thumbnail.startsWith("https://")){CacheManager cache=CacheManager.get(this);long token=cache.generation();new Thread(()->{android.graphics.Bitmap bitmap=cache.searchPreview(thumbnail,token);runOnUiThread(()->{if(bitmap!=null&&token==cache.generation()&&generation==searchGeneration&&u.equals(inspected)&&!isDestroyed()){cover.setImageBitmap(bitmap);cover.setVisibility(View.VISIBLE);}});},"VidLode-preview").start();}TextView videoName=text(videoTitle,18);videoName.setTypeface(null,1);videoName.setPadding(0,dp(12),0,dp(8));result.addView(videoName);int seconds=obj.optInt("duration",0);if(seconds>0)result.addView(text("Продолжительность: "+(seconds/60)+" мин "+(seconds%60)+" с",14));TextView qualityTitle=text("Формат и качество",16);qualityTitle.setPadding(0,dp(16),0,dp(8));result.addView(qualityTitle);quality.setAdapter(new FormatRowAdapter(this,labels));int previous=ids.indexOf(retryFormat);if(previous>=0)quality.setSelection(previous);result.addView(quality,new LinearLayout.LayoutParams(-1,-2));addSubtitleChoice(obj.optJSONArray("subtitles"));LinearLayout.LayoutParams downloadParams=new LinearLayout.LayoutParams(-1,-2);downloadParams.topMargin=dp(12);result.addView(download,downloadParams);}catch(RuntimeException e){setBusy(false);searchError("extractor_error",true);logSearchError(u,"extractor_error",false,android.os.SystemClock.elapsedRealtime()-started,0);}finally{finishSearch(generation,"complete");}});
    }catch(Exception e){
-    String reason=searchReason(e);if(!searchCancelled(generation))logSearchError(u,reason,false,android.os.SystemClock.elapsedRealtime()-started,0);
+    String reason=searchReason(e);String directRecord=SearchClient.Failure.direct(e);if(!searchCancelled(generation))logSearchError(u,reason,false,android.os.SystemClock.elapsedRealtime()-started,0);
     handler.post(()->{if(!searchGate.owns(generation))return;try{
      if(isDestroyed()||isFinishing()||searchCancelled(generation))return;
-     setBusy(false);lastError="Поиск: "+reason;searchError(reason,!reason.equals("collection")&&!reason.equals("unsupported"));
+     setBusy(false);lastError="Поиск: "+reason;searchError(reason,!reason.equals("collection")&&!reason.equals("unsupported"),directRecord);
     }finally{finishSearch(generation,reason);}});
    }
   },"vidlode-single-search").start();
