@@ -78,7 +78,7 @@ final class EngineCenter {
   releaseNotes=BrandUi.button(a,"Примечания к выпуску",R.drawable.ui_document,false);
   update.addView(BrandUi.actions(a,updateCheck,releaseNotes));
   updateView=BrandUi.text(a,"Не проверено",14,BrandUi.TEXT,false);updateView.setPadding(0,a.dp(10),0,0);updateView.setTextIsSelectable(true);update.addView(updateView);
-  TextView safety=BrandUi.text(a,"Установка движка — только в составе подписанного APK VidLode. Самостоятельная установка и откат движка недоступны.",13,BrandUi.MUTED,false);
+  TextView safety=BrandUi.text(a,"Установка движка — только в составе подписанного APK VidLode. Для возврата к ранее проверенной версии потребуется новый подписанный APK с большим кодом версии. Перед обновлением или таким возвратом приостановите загрузки. Установка и откат из приложения недоступны.",13,BrandUi.MUTED,false);
   safety.setPadding(0,a.dp(10),0,0);update.addView(safety);
   channels.setOnCheckedChangeListener((group,id)->{
    if(checkingUpdate)return;
@@ -108,6 +108,11 @@ final class EngineCenter {
   paste.setEnabled(ready);clear.setEnabled(ready&&!results.isEmpty());updateCheck.setEnabled(ready);
   stableChannel.setEnabled(ready);nightlyChannel.setEnabled(ready);releaseNotes.setEnabled(ready);
  }
+ private static String bundleSummary(boolean loaded,String actualEngine,String actualEjs){
+  EngineBundlePolicy.Status state=EngineBundlePolicy.compare(BuildConfig.EXPECTED_YT_DLP,BuildConfig.EXPECTED_YT_DLP_EJS,loaded,actualEngine,actualEjs);
+  return "\nВерсии по конфигурации сборки: yt-dlp "+BuildConfig.EXPECTED_YT_DLP+", yt-dlp-ejs "+BuildConfig.EXPECTED_YT_DLP_EJS
+   +"\nКонтроль версий: "+EngineBundlePolicy.message(state);
+ }
  private void refresh(){
   if(loading||probing||checkingUpdate||exporting||!visible())return;
   loading=true;controls();versionView.setText("Получение локальных сведений…");
@@ -126,9 +131,10 @@ final class EngineCenter {
       +"\nyt-dlp: "+version(engine.optString("version"))
       +"\nPython: "+version(info.optString("python_version"))
       +"\nyt-dlp-ejs: "+version(info.optString("ejs_version"))
-      +"\nFFmpeg: не интегрирован в VidLode\nFFprobe: не интегрирован в VidLode";
+      +"\nFFmpeg: не интегрирован в VidLode\nFFprobe: не интегрирован в VidLode"
+      +bundleSummary(loaded,engine.optString("version"),info.optString("ejs_version"));
    }catch(Exception e){
-    details="Выбранный движок: yt-dlp\nСостояние: не удалось получить данные\nВерсии: нет проверенных данных";
+    details="Выбранный движок: yt-dlp\nСостояние: не удалось получить данные\nВерсии: нет проверенных данных"+bundleSummary(false,"","");
    }
    final String shown=details+"\nПроверено локально: "+now(),actual=localVersion;
    a.runOnUiThread(()->{

@@ -25,14 +25,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Install pinned downloader for offline regression tests
-        run: python -m pip install 'yt-dlp==2026.12.12' 'yt-dlp-ejs==0.9.0'
+      - name: Download and verify locked engine wheels
+        run: |
+          set -euo pipefail
+          wheelhouse="$RUNNER_TEMP/engine-wheels"
+          mkdir -p "$wheelhouse"
+          python -m pip download --require-hashes --only-binary=:all: -r app/engine-requirements.txt -d "$wheelhouse"
+          sha256sum "$wheelhouse"/*.whl
+          # Prove a wrong hash rejects the already downloaded wheel without a network request.
+          sed -E 's/sha256:[a-f0-9]{64}/sha256:0000000000000000000000000000000000000000000000000000000000000000/g' app/engine-requirements.txt > "$RUNNER_TEMP/bad-engine-lock.txt"
+          if python -m pip download --no-index --find-links "$wheelhouse" --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/bad-engine-lock.txt" -d "$RUNNER_TEMP/rejected-wheels" > "$RUNNER_TEMP/rejected-wheel.log" 2>&1; then
+            echo "Incorrect hash was accepted"; exit 1
+          fi
+          grep -F 'DO NOT MATCH THE HASHES' "$RUNNER_TEMP/rejected-wheel.log"
+          echo "Verified wrong wheel hash is rejected"
+          python -m pip install --require-hashes --no-index --find-links "$wheelhouse" --only-binary=:all: --force-reinstall -r app/engine-requirements.txt
+          echo "ENGINE_WHEELHOUSE=$wheelhouse" >> "$GITHUB_ENV"
       - name: Run downloader regression tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Run queue priority policy tests
         run: |
           mkdir -p "$RUNNER_TEMP/queue-tests"
-          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java app/src/main/java/ru/home/video/ParallelPolicy.java app/src/main/java/ru/home/video/ParallelRegistry.java tests/java/ParallelPolicyTest.java tests/java/ParallelRegistryTest.java app/src/main/java/ru/home/video/RecoveryPolicy.java tests/java/RecoveryPolicyTest.java tests/java/ParallelReductionTest.java app/src/main/java/ru/home/video/LibraryPolicy.java tests/java/LibraryPolicyTest.java app/src/main/java/ru/home/video/ByteFormat.java app/src/main/java/ru/home/video/ThumbnailPolicy.java app/src/main/java/ru/home/video/DownloadTimeline.java tests/java/MediaStatsFixTest.java app/src/main/java/ru/home/video/CategoryCatalog.java app/src/main/java/ru/home/video/SearchDiagnostics.java tests/java/CategoryAndSearchTest.java app/src/main/java/ru/home/video/GroupSelection.java app/src/main/java/ru/home/video/CrashReport.java tests/java/GroupAndCrashTest.java app/src/main/java/ru/home/video/SearchGate.java tests/java/SearchSafetyTest.java tests/java/SourcePolicyTest.java app/src/main/java/ru/home/video/ManagedCache.java tests/java/ManagedCacheTest.java app/src/main/java/ru/home/video/PartialFiles.java tests/java/PartialFilesTest.java app/src/main/java/ru/home/video/MediaSpec.java tests/java/MediaSpecTest.java app/src/main/java/ru/home/video/SubtitleSpec.java tests/java/SubtitleSpecTest.java app/src/main/java/ru/home/video/SubtitleBundle.java tests/java/SubtitleBundleTest.java app/src/main/java/ru/home/video/ConversionPolicy.java tests/java/ConversionPolicyTest.java app/src/main/java/ru/home/video/TranscodePolicy.java app/src/main/java/ru/home/video/FormatLabel.java tests/java/TranscodePolicyTest.java app/src/main/java/ru/home/video/QueueWidgetPolicy.java tests/java/QueueWidgetPolicyTest.java app/src/main/java/ru/home/video/WidgetStyle.java tests/java/WidgetStyleTest.java app/src/main/java/ru/home/video/WidgetLayoutPolicy.java tests/java/WidgetLayoutPolicyTest.java app/src/main/java/ru/home/video/AutomationPolicy.java tests/java/AutomationPolicyTest.java tests/java/BatteryPolicyTest.java app/src/main/java/ru/home/video/SchedulePolicy.java tests/java/SchedulePolicyTest.java app/src/main/java/ru/home/video/EngineCheckPolicy.java tests/java/EngineCheckPolicyTest.java app/src/main/java/ru/home/video/EngineTrace.java app/src/main/java/ru/home/video/EngineProbeResult.java tests/java/EngineHistoryTest.java app/src/main/java/ru/home/video/EngineReleaseChannel.java app/src/main/java/ru/home/video/EngineReleaseResult.java app/src/main/java/ru/home/video/EngineReleaseLimiter.java tests/java/EngineReleaseTest.java
+          javac --release 17 -encoding UTF-8 -d "$RUNNER_TEMP/queue-tests" app/src/main/java/ru/home/video/QueuePriority.java app/src/main/java/ru/home/video/QueueRunPolicy.java app/src/main/java/ru/home/video/DownloadMetrics.java tests/java/QueuePriorityTest.java tests/java/QueueRunPolicyTest.java tests/java/DownloadMetricsTest.java app/src/main/java/ru/home/video/QueueControls.java tests/java/QueueControlsTest.java app/src/main/java/ru/home/video/ParallelPolicy.java app/src/main/java/ru/home/video/ParallelRegistry.java tests/java/ParallelPolicyTest.java tests/java/ParallelRegistryTest.java app/src/main/java/ru/home/video/RecoveryPolicy.java tests/java/RecoveryPolicyTest.java tests/java/ParallelReductionTest.java app/src/main/java/ru/home/video/LibraryPolicy.java tests/java/LibraryPolicyTest.java app/src/main/java/ru/home/video/ByteFormat.java app/src/main/java/ru/home/video/ThumbnailPolicy.java app/src/main/java/ru/home/video/DownloadTimeline.java tests/java/MediaStatsFixTest.java app/src/main/java/ru/home/video/CategoryCatalog.java app/src/main/java/ru/home/video/SearchDiagnostics.java tests/java/CategoryAndSearchTest.java app/src/main/java/ru/home/video/GroupSelection.java app/src/main/java/ru/home/video/CrashReport.java tests/java/GroupAndCrashTest.java app/src/main/java/ru/home/video/SearchGate.java tests/java/SearchSafetyTest.java tests/java/SourcePolicyTest.java app/src/main/java/ru/home/video/ManagedCache.java tests/java/ManagedCacheTest.java app/src/main/java/ru/home/video/PartialFiles.java tests/java/PartialFilesTest.java app/src/main/java/ru/home/video/MediaSpec.java tests/java/MediaSpecTest.java app/src/main/java/ru/home/video/SubtitleSpec.java tests/java/SubtitleSpecTest.java app/src/main/java/ru/home/video/SubtitleBundle.java tests/java/SubtitleBundleTest.java app/src/main/java/ru/home/video/ConversionPolicy.java tests/java/ConversionPolicyTest.java app/src/main/java/ru/home/video/TranscodePolicy.java app/src/main/java/ru/home/video/FormatLabel.java tests/java/TranscodePolicyTest.java app/src/main/java/ru/home/video/QueueWidgetPolicy.java tests/java/QueueWidgetPolicyTest.java app/src/main/java/ru/home/video/WidgetStyle.java tests/java/WidgetStyleTest.java app/src/main/java/ru/home/video/WidgetLayoutPolicy.java tests/java/WidgetLayoutPolicyTest.java app/src/main/java/ru/home/video/AutomationPolicy.java tests/java/AutomationPolicyTest.java tests/java/BatteryPolicyTest.java app/src/main/java/ru/home/video/SchedulePolicy.java tests/java/SchedulePolicyTest.java app/src/main/java/ru/home/video/EngineCheckPolicy.java tests/java/EngineCheckPolicyTest.java app/src/main/java/ru/home/video/EngineTrace.java app/src/main/java/ru/home/video/EngineProbeResult.java tests/java/EngineHistoryTest.java app/src/main/java/ru/home/video/EngineReleaseChannel.java app/src/main/java/ru/home/video/EngineReleaseResult.java app/src/main/java/ru/home/video/EngineReleaseLimiter.java tests/java/EngineReleaseTest.java app/src/main/java/ru/home/video/EngineBundlePolicy.java tests/java/EngineBundlePolicyTest.java
+          java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.EngineBundlePolicyTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.EngineReleaseTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.EngineHistoryTest
           java -cp "$RUNNER_TEMP/queue-tests" ru.home.video.EngineCheckPolicyTest
@@ -88,11 +103,15 @@ jobs:
           set -euo pipefail
           mkdir -p release
           cp app/build/outputs/apk/release/app-release.apk release/VidLode.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs release/VidLode.apk | tee "$RUNNER_TEMP/vidlode-signer.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 0421a5bef7fa2153240054ef6ca4a540a4650601aa13e5e3324b09e0d94779fa' "$RUNNER_TEMP/vidlode-signer.txt"
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' "$RUNNER_TEMP/vidlode-signer.txt")" -eq 1
+          python scripts/verify-apk-engine.py release/VidLode.apk app/engine-requirements.txt
+          cp app/engine-requirements.txt release/ENGINE-REQUIREMENTS.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging release/VidLode.apk > release/APK-INFO.txt
           grep -F "package: name='ru.home.vidlode'" release/APK-INFO.txt
-          grep -F "versionCode='75'" release/APK-INFO.txt
-          grep -F "versionName='1.5.0-alpha04'" release/APK-INFO.txt
+          grep -F "versionCode='76'" release/APK-INFO.txt
+          grep -F "versionName='1.5.0-alpha05'" release/APK-INFO.txt
           grep -F "application-label:'VidLode'" release/APK-INFO.txt
           # Validate compiled resource IDs, independent of APK entry filename deduplication.
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump resources release/VidLode.apk > "$RUNNER_TEMP/vidlode-resources.txt"
@@ -105,13 +124,13 @@ jobs:
           mkdir -p release/encoding-source
           cp release-source/* release/encoding-source/
           cd release
-          sha256sum VidLode.apk > SHA256SUMS.txt
+          sha256sum VidLode.apk ENGINE-REQUIREMENTS.txt > SHA256SUMS.txt
       - name: Remove signing keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VidLode-1.5.0-alpha04
+          name: VidLode-1.5.0-alpha05
           path: release/
           if-no-files-found: error
 

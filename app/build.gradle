@@ -1,4 +1,19 @@
 plugins { id 'com.android.application'; id 'com.chaquo.python' }
+// The same reviewed hash lock is consumed by CI and Chaquopy.
+def enginePins = [:]
+file('engine-requirements.txt').readLines('UTF-8').each { line ->
+    if (line.trim() && !line.trim().startsWith('#')) {
+        def match = line =~ /^(yt-dlp|yt-dlp-ejs)==([0-9]+\.[0-9]+\.[0-9]+) --hash=sha256:([a-f0-9]{64})$/
+        if (!match.matches() || enginePins.containsKey(match[0][1])) {
+            throw new GradleException('Invalid or duplicate engine lock entry')
+        }
+        enginePins[match[0][1]] = match[0][2]
+    }
+}
+if (enginePins.keySet() != (['yt-dlp', 'yt-dlp-ejs'] as Set)) {
+    throw new GradleException('Engine lock must contain both approved packages')
+}
+def engineWheelhouse = System.getenv('ENGINE_WHEELHOUSE')
 android {
     signingConfigs {
         release {
@@ -24,9 +39,20 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
  namespace 'ru.home.video'
  compileSdk 35
- defaultConfig { applicationId 'ru.home.vidlode'; minSdk 29; targetSdk 35; versionCode 75; versionName '1.5.0-alpha04'; ndk { abiFilters 'arm64-v8a' } }
+ defaultConfig { applicationId 'ru.home.vidlode'; minSdk 29; targetSdk 35; versionCode 76; versionName '1.5.0-alpha05'; buildConfigField 'String', 'EXPECTED_YT_DLP', '"'+enginePins['yt-dlp']+'"'; buildConfigField 'String', 'EXPECTED_YT_DLP_EJS', '"'+enginePins['yt-dlp-ejs']+'"'; ndk { abiFilters 'arm64-v8a' } }
 }
-chaquopy { defaultConfig { version = '3.12'; pip { install 'yt-dlp==2026.12.12'; install 'yt-dlp-ejs==0.9.0' } } }
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        pip {
+            install '-r', 'engine-requirements.txt'
+            options '--require-hashes', '--only-binary=:all:'
+            if (engineWheelhouse) {
+                options '--no-index', '--find-links', engineWheelhouse
+            }
+        }
+    }
+}
 
 dependencies {
     implementation 'androidx.media3:media3-transformer:1.6.1'
